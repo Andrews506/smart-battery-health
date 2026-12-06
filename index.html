@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VoltPulse BMS — Smart Battery Health Management for Electric Vehicles</title>
+  <meta name="description" content="Real-time EV battery health, thermal monitoring, voltage telemetry, charging status, performance analytics, and smart BMS alerts." />
+  <meta name="theme-color" content="#060a13" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='9' fill='%23060a13'/%3E%3Cpath d='M19.5 8L11.5 19.5H17.5L16.5 28L24.5 16.5H18.5L19.5 8Z' fill='%2300E5FF'/%3E%3C/svg%3E" />
+
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" defer></script>
+
+  <!-- Styles & Scripts -->
+  <link rel="stylesheet" href="css/styles.css" />
+  <script src="js/data.js" defer></script>
+  <script src="js/charts.js" defer></script>
+  <script src="js/app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Mobile Drawer Backdrop -->
+    <div id="sidebarBackdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
+    <!-- Sidebar Navigation -->
+    <aside id="sidebar" class="sidebar" aria-label="Primary Navigation">
+      <div class="sidebar-brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="2" y="2" width="32" height="32" rx="9" fill="url(#brandGrad)" fill-opacity="0.18" stroke="url(#brandGrad)" stroke-width="1.75"/>
+            <path d="M19.5 8L11.5 19.5H17.5L16.5 28L24.5 16.5H18.5L19.5 8Z" fill="url(#brandGrad)"/>
+            <defs>
+              <linearGradient id="brandGrad" x1="4" y1="4" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#00E5FF"/>
+                <stop offset="1" stop-color="#10B981"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-name">VoltPulse</span>
+          <span class="brand-sub">EV Battery OS v2.4</span>
+        </div>
+        <button id="closeSidebarBtn" class="icon-btn mobile-only" aria-label="Close navigation menu">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <div class="sidebar-section-label">Telemetry Views</div>
+      <nav class="sidebar-nav">
+        <a href="#overview" class="nav-item active" data-section="overview">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span>Dashboard Overview</span>
+        </a>
+        <a href="#charging-section" class="nav-item" data-section="charging-section">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+          <span>Charging &amp; SoC</span>
+        </a>
+        <a href="#analytics-section" class="nav-item" data-section="analytics-section">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 3 5-6"/></svg>
+          <span>Performance Charts</span>
+        </a>
+        <a href="#cells-section" class="nav-item" data-section="cells-section">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10v4M11 10v4M15 10v4M21 10v4"/></svg>
+          <span>Cell Pack Matrix</span>
+        </a>
+        <a href="#alerts-section" class="nav-item" data-section="alerts-section">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></svg>
+          <span>Alerts &amp; Logs</span>
+          <span id="sidebarAlertBadge" class="nav-badge">3</span>
+        </a>
+      </nav>
+
+      <div class="sidebar-section-label">Connected EV Fleet</div>
+      <div id="vehicleList" class="vehicle-list" role="listbox" aria-label="Select Electric Vehicle">
+        <!-- Populated by app.js -->
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="bms-connection-card">
+          <div class="conn-row">
+            <span class="pulse-dot" id="livePulseDot"></span>
+            <span class="conn-title" id="liveStatusText">BMS Telemetry Live</span>
+          </div>
+          <p class="conn-meta" id="lastSyncTime">Syncing every 2.5s • CAN-FD Bus</p>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="main-wrapper">
+      <!-- Top Header -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="openSidebarBtn" class="icon-btn mobile-only" aria-label="Open navigation menu">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h18M3 6h18M3 18h18"/></svg>
+          </button>
+          <div class="title-group">
+            <div class="project-kicker">Smart Battery Health Management for Electric Vehicles</div>
+            <h1 id="activeVehicleTitle" class="page-title">Apex EV-S Plaid • 82 kWh Pack</h1>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <div class="vehicle-select-mobile">
+            <label for="mobileVehicleSelect" class="sr-only">Select Vehicle</label>
+            <select id="mobileVehicleSelect" class="select-control"></select>
+          </div>
+
+          <button id="toggleSimBtn" class="btn btn-outline" type="button" title="Pause or resume live telemetry simulation">
+            <span class="btn-dot active" id="simBtnDot"></span>
+            <span id="simBtnLabel">Live Stream</span>
+          </button>
+
+          <button id="exportReportBtn" class="btn btn-primary" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Export Report</span>
+          </button>
+
+          <button id="themeToggleBtn" class="icon-btn" type="button" aria-label="Toggle light and dark theme" title="Switch Theme">
+            <svg id="themeIconSun" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
+            <svg id="themeIconMoon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Content -->
+      <main class="dashboard-content">
+        <!-- Section 1: Overview KPI Cards -->
+        <section id="overview" class="kpi-grid" aria-label="Key Battery Metrics">
+          <!-- Card 1: Battery Health (SoH) -->
+          <article class="card kpi-card kpi-health">
+            <div class="card-header">
+              <span class="card-label">Battery Health (SoH)</span>
+              <span id="sohBadge" class="status-pill status-optimal">Optimal</span>
+            </div>
+            <div class="health-ring-row">
+              <div class="soh-gauge-wrap">
+                <svg class="soh-ring" viewBox="0 0 120 120" aria-hidden="true">
+                  <circle class="soh-ring-track" cx="60" cy="60" r="50" />
+                  <circle id="sohRingProgress" class="soh-ring-fill" cx="60" cy="60" r="50" stroke-dasharray="314.16" stroke-dashoffset="16.96" />
+                </svg>
+                <div class="soh-center-value">
+                  <span id="sohValue" class="mono-num">94.6%</span>
+                  <span class="soh-sublabel">State of Health</span>
+                </div>
+              </div>
+              <div class="health-meta-list">
+                <div class="meta-item">
+                  <span class="meta-k">Usable Capacity</span>
+                  <span id="usableCapacity" class="meta-v mono-num">77.6 / 82.0 kWh</span>
+                </div>
+                <div class="meta-item">
+                  <span class="meta-k">Charge Cycles</span>
+                  <span id="cycleCount" class="meta-v mono-num">318 / 1,500</span>
+                </div>
+                <div class="meta-item">
+                  <span class="meta-k">Internal Resistance</span>
+                  <span id="internalResistance" class="meta-v mono-num">18.4 mΩ</span>
+                </div>
+                <div class="meta-item">
+                  <span class="meta-k">Est. Remaining Life</span>
+                  <span id="remainingLife" class="meta-v mono-num">6.8 Years</span>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Card 2: Battery Temperature -->
+          <article class="card kpi-card">
+            <div class="card-header">
+              <span class="card-label">Battery Temperature</span>
+              <span id="tempBadge" class="status-pill status-optimal">Normal Thermal</span>
+            </div>
+            <div class="kpi-main-row">
+              <div class="kpi-icon temp-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 14.76V3.5a2.5 2.5 0 00-5 0v11.26a4.5 4.5 0 105 0z"/></svg>
+              </div>
+              <div>
+                <div id="tempValue" class="kpi-value mono-num">31.4 °C</div>
+                <div id="tempSubtext" class="kpi-sub">Pack Avg • Optimal range 20–38°C</div>
+              </div>
+            </div>
+            <div class="thermal-bar-wrap">
+              <div class="thermal-scale">
+                <span>0°C</span>
+                <span>25°C</span>
+                <span>45°C+</span>
+              </div>
+              <div class="thermal-track">
+                <div id="thermalMarker" class="thermal-marker" style="left: 62%;"></div>
+              </div>
+            </div>
+            <div class="kpi-footer-grid">
+              <div>
+                <span class="meta-k">Cell Min / Max</span>
+                <span id="tempMinMax" class="meta-v mono-num">29.8°C / 33.1°C</span>
+              </div>
+              <div>
+                <span class="meta-k">Thermal System</span>
+                <span id="coolingStatus" class="meta-v">Active Glycol Loop</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- Card 3: Battery Voltage & Power -->
+          <article class="card kpi-card">
+            <div class="card-header">
+              <span class="card-label">Pack Voltage &amp; Output</span>
+              <span id="voltageBadge" class="status-pill status-info">400V Arch</span>
+            </div>
+            <div class="kpi-main-row">
+              <div class="kpi-icon volt-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              </div>
+              <div>
+                <div id="voltageValue" class="kpi-value mono-num">396.8 V</div>
+                <div id="voltageSubtext" class="kpi-sub">96S Pack • Cell Avg <span id="avgCellVolt" class="mono-num">4.13 V</span></div>
+              </div>
+            </div>
+            <div class="kpi-spark-metrics">
+              <div class="mini-stat">
+                <span class="meta-k">Current Draw</span>
+                <span id="currentValue" class="meta-v mono-num">+148.0 A</span>
+              </div>
+              <div class="mini-stat">
+                <span class="meta-k">Live Power</span>
+                <span id="powerValue" class="meta-v mono-num">58.7 kW</span>
+              </div>
+              <div class="mini-stat">
+                <span class="meta-k">Cell Delta</span>
+                <span id="cellDelta" class="meta-v mono-num">11 mV</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- Card 4: Charging Status -->
+          <article class="card kpi-card">
+            <div class="card-header">
+              <span class="card-label">Charging Status</span>
+              <span id="chargingBadge" class="status-pill status-charging">DC Fast Charging</span>
+            </div>
+            <div class="kpi-main-row">
+              <div class="kpi-icon charge-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="18" height="10" rx="2"/><path d="M22 11v2"/><path d="M10 9l-2 3h4l-2 3"/></svg>
+              </div>
+              <div>
+                <div id="chargingStateTitle" class="kpi-value">Charging Active</div>
+                <div id="chargingTimeEta" class="kpi-sub">Est. 21 min to 80% target</div>
+              </div>
+            </div>
+            <div class="kpi-footer-grid">
+              <div>
+                <span class="meta-k">Input Rate</span>
+                <span id="chargeRateValue" class="meta-v mono-num">58.7 kW</span>
+              </div>
+              <div>
+                <span class="meta-k">Connector</span>
+                <span id="connectorType" class="meta-v">CCS2 • Locked</span>
+              </div>
+              <div>
+                <span class="meta-k">Energy Added</span>
+                <span id="energyAdded" class="meta-v mono-num">+19.4 kWh</span>
+              </div>
+              <div>
+                <span class="meta-k">Efficiency</span>
+                <span id="chargeEfficiency" class="meta-v mono-num">96.2%</span>
+              </div>
+            </div>
+          </article>
+        </section>
+
+        <!-- Section 2: Battery Level Progress Bar + Interactive Simulator Controls & EV Pack Visual -->
+        <section id="charging-section" class="hero-telemetry-grid">
+          <!-- Battery Level Progress Card -->
+          <article class="card battery-level-card">
+            <div class="card-header-flex">
+              <div>
+                <h2 class="section-title">State of Charge (SoC) &amp; Energy Level</h2>
+                <p class="section-subtitle">Live pack charge progress, usable range reserve, and charge limit controls</p>
+              </div>
+              <div class="soc-big-readout">
+                <span id="socPercentText" class="mono-num">76%</span>
+                <span id="socKwhText" class="soc-kwh mono-num">59.0 kWh</span>
+              </div>
+            </div>
+
+            <!-- Main Battery Progress Bar -->
+            <div class="battery-progress-wrapper" role="region" aria-label="Battery level progress bar">
+              <div class="battery-shell">
+                <div class="battery-track">
+                  <div id="batteryProgressBar" class="battery-fill charging-anim" style="width: 76%;" role="progressbar" aria-valuenow="76" aria-valuemin="0" aria-valuemax="100">
+                    <span class="battery-shimmer"></span>
+                  </div>
+                  <!-- Threshold markers -->
+                  <div class="threshold-marker" style="left: 20%;" title="20% Low Reserve Threshold">
+                    <span class="marker-line"></span>
+                    <span class="marker-label">20% Reserve</span>
+                  </div>
+                  <div id="targetLimitMarker" class="threshold-marker target-marker" style="left: 80%;" title="Configured Charge Limit">
+                    <span class="marker-line"></span>
+                    <span id="targetLimitLabel" class="marker-label">80% Limit</span>
+                  </div>
+                </div>
+                <div class="battery-cap" aria-hidden="true"></div>
+              </div>
+
+              <div class="progress-stats-row">
+                <div class="p-stat">
+                  <span class="meta-k">Estimated Range</span>
+                  <span id="estRange" class="meta-v mono-num">384 km</span>
+                </div>
+                <div class="p-stat">
+                  <span class="meta-k">Time Remaining</span>
+                  <span id="etaDetail" class="meta-v mono-num">21 min (to 80%)</span>
+                </div>
+                <div class="p-stat">
+                  <span class="meta-k">Regen Capacity</span>
+                  <span id="regenStatus" class="meta-v">100% Available</span>
+                </div>
+                <div class="p-stat">
+                  <span class="meta-k">Health Impact</span>
+                  <span id="chargeStress" class="meta-v">Low Thermal Stress</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Interactive Simulation Controls -->
+            <div class="simulator-controls">
+              <div class="control-group">
+                <span class="control-label">Operating Mode Simulator</span>
+                <div class="mode-buttons" role="group" aria-label="Battery operating mode">
+                  <button type="button" class="mode-btn active" data-mode="fast_charge">DC Fast Charge</button>
+                  <button type="button" class="mode-btn" data-mode="ac_charge">AC Level 2</button>
+                  <button type="button" class="mode-btn" data-mode="driving">Drive Discharge</button>
+                  <button type="button" class="mode-btn" data-mode="regen">Regen Braking</button>
+                  <button type="button" class="mode-btn" data-mode="standby">Standby</button>
+                </div>
+              </div>
+              <div class="control-group slider-group">
+                <div class="slider-header">
+                  <label for="chargeLimitSlider" class="control-label">Daily Charge Target Limit</label>
+                  <span id="chargeLimitDisplay" class="mono-num slider-val">80%</span>
+                </div>
+                <input id="chargeLimitSlider" type="range" min="50" max="100" step="5" value="80" />
+              </div>
+            </div>
+          </article>
+
+          <!-- EV Chassis Battery Schematic Card -->
+          <article class="card ev-schematic-card">
+            <div class="card-header-flex">
+              <div>
+                <h2 class="section-title">EV Powertrain &amp; Pack Flow</h2>
+                <p class="section-subtitle">Real-time energy routing &amp; thermal loop</p>
+              </div>
+              <span id="flowDirectionTag" class="status-pill status-charging">Grid → Pack</span>
+            </div>
+
+            <div class="ev-svg-stage">
+              <svg viewBox="0 0 380 190" class="ev-chassis-svg" xmlns="http://www.w3.org/2000/svg" aria-label="Electric vehicle battery pack schematic">
+                <defs>
+                  <linearGradient id="packGlow" x1="0" y1="0" x2="1" y2="0">
+                    <stop offset="0%" stop-color="#00E5FF"/>
+                    <stop offset="100%" stop-color="#10B981"/>
+                  </linearGradient>
+                  <filter id="neonBlur" x="-20%" y="-20%" width="140%" height="140%">
+                    <feGaussianBlur stdDeviation="3" result="blur"/>
+                    <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+                  </filter>
+                </defs>
+                <!-- Subtle grid -->
+                <path d="M20 165 H360" stroke="var(--border-subtle)" stroke-width="1" stroke-dasharray="4 4"/>
+                <!-- EV Silhouette -->
+                <path d="M42 122 C44 96 72 78 112 68 L168 48 C202 44 252 46 286 64 L334 86 C352 94 358 108 356 126 L342 132 H316 C316 114 290 114 290 132 H112 C112 114 86 114 86 132 H48 Z" fill="var(--surface-elevated)" stroke="var(--accent-cyan)" stroke-opacity="0.45" stroke-width="1.6"/>
+                <!-- Windows -->
+                <path d="M126 70 L170 54 C202 51 242 52 270 66 L296 80 H122 Z" fill="var(--bg-canvas)" fill-opacity="0.7" stroke="var(--border-subtle)" stroke-width="1"/>
+                <!-- Wheels -->
+                <circle cx="99" cy="134" r="22" fill="#0b1220" stroke="var(--text-muted)" stroke-width="2"/>
+                <circle cx="99" cy="134" r="10" fill="none" stroke="var(--accent-cyan)" stroke-width="1.5"/>
+                <circle cx="303" cy="134" r="22" fill="#0b1220" stroke="var(--text-muted)" stroke-width="2"/>
+                <circle cx="303" cy="134" r="10" fill="none" stroke="var(--accent-cyan)" stroke-width="1.5"/>
+                <!-- Floor Battery Pack -->
+                <rect x="128" y="110" width="146" height="22" rx="4" fill="#081424" stroke="url(#packGlow)" stroke-width="1.8" filter="url(#neonBlur)"/>
+                <rect id="svgBatteryFill" x="131" y="113" width="106" height="16" rx="2.5" fill="url(#packGlow)"/>
+                <!-- Cell dividers -->
+                <path d="M152 111v20 M176 111v20 M200 111v20 M224 111v20 M248 111v20" stroke="#081424" stroke-width="1.5"/>
+                <!-- Inverter & Motor node -->
+                <circle cx="72" cy="108" r="8" fill="var(--surface-elevated)" stroke="var(--accent-emerald)" stroke-width="1.8"/>
+                <circle cx="330" cy="106" r="8" fill="var(--surface-elevated)" stroke="var(--accent-cyan)" stroke-width="1.8"/>
+                <!-- Animated energy line -->
+                <path id="energyFlowPath" d="M330 106 L274 121" stroke="#00E5FF" stroke-width="2.2" stroke-dasharray="6 4" class="flow-anim"/>
+                <path id="motorFlowPath" d="M128 121 L80 108" stroke="#10B981" stroke-width="2" stroke-dasharray="5 4" opacity="0.35"/>
+                <!-- Labels -->
+                <text x="201" y="102" text-anchor="middle" fill="var(--text-secondary)" font-size="9.5" font-family="JetBrains Mono, monospace">HV LITHIUM PACK • 96S4P</text>
+                <text x="72" y="94" text-anchor="middle" fill="var(--text-muted)" font-size="8.5" font-family="Plus Jakarta Sans, sans-serif">DUAL MOTOR</text>
+                <text x="330" y="92" text-anchor="middle" fill="var(--text-muted)" font-size="8.5" font-family="Plus Jakarta Sans, sans-serif">CCS2 PORT</text>
+              </svg>
+            </div>
+
+            <div class="schematic-metrics">
+              <div class="sch-item">
+                <span class="meta-k">Isolation Resistance</span>
+                <span id="isolationVal" class="meta-v mono-num">540 MΩ</span>
+              </div>
+              <div class="sch-item">
+                <span class="meta-k">Coolant Temp</span>
+                <span id="coolantVal" class="meta-v mono-num">26.8 °C</span>
+              </div>
+              <div class="sch-item">
+                <span class="meta-k">HV Contactor</span>
+                <span id="contactorVal" class="meta-v text-emerald">Closed</span>
+              </div>
+            </div>
+          </article>
+        </section>
+
+        <!-- Section 3: Performance Charts (Chart.js) -->
+        <section id="analytics-section" class="charts-section" aria-label="Battery Performance Charts">
+          <div class="section-bar">
+            <div>
+              <h2 class="section-title">Battery Performance Analytics</h2>
+              <p class="section-subtitle">Interactive Chart.js telemetry across voltage, thermal load, degradation, and efficiency</p>
+            </div>
+            <div class="timeframe-tabs" role="tablist" aria-label="Chart timeframe">
+              <button type="button" class="tab-btn active" data-range="live">Live Stream</button>
+              <button type="button" class="tab-btn" data-range="24h">24 Hours</button>
+              <button type="button" class="tab-btn" data-range="7d">7 Days</button>
+            </div>
+          </div>
+
+          <div class="charts-grid">
+            <!-- Chart 1: Voltage & Temperature -->
+            <article class="card chart-card chart-wide">
+              <div class="chart-card-head">
+                <div>
+                  <h3 class="chart-title">Voltage &amp; Temperature Telemetry</h3>
+                  <p class="chart-desc">Dual-axis pack voltage (V) vs. core battery temperature (°C)</p>
+                </div>
+                <div class="chart-legend-pills">
+                  <span class="legend-dot cyan">Voltage (V)</span>
+                  <span class="legend-dot amber">Temp (°C)</span>
+                </div>
+              </div>
+              <div class="chart-canvas-box">
+                <canvas id="voltageTempChart"></canvas>
+              </div>
+            </article>
+
+            <!-- Chart 2: SoH Degradation Curve -->
+            <article class="card chart-card">
+              <div class="chart-card-head">
+                <div>
+                  <h3 class="chart-title">Battery Health (SoH) Degradation</h3>
+                  <p class="chart-desc">Actual pack retention vs. OEM warranty curve across charge cycles</p>
+                </div>
+              </div>
+              <div class="chart-canvas-box">
+                <canvas id="sohDegradationChart"></canvas>
+              </div>
+            </article>
+
+            <!-- Chart 3: Energy Consumption & Regen -->
+            <article class="card chart-card">
+              <div class="chart-card-head">
+                <div>
+                  <h3 class="chart-title">Drive Consumption vs. Regen Recovery</h3>
+                  <p class="chart-desc">Daily energy usage and regenerative braking recovery (kWh)</p>
+                </div>
+              </div>
+              <div class="chart-canvas-box">
+                <canvas id="energyEfficiencyChart"></canvas>
+              </div>
+            </article>
+
+            <!-- Chart 4: CC-CV Fast Charging Profile -->
+            <article class="card chart-card chart-wide">
+              <div class="chart-card-head">
+                <div>
+                  <h3 class="chart-title">Charging Power Curve (SoC % vs. Charge Rate kW)</h3>
+                  <p class="chart-desc">Thermal-managed Constant-Current / Constant-Voltage charging taper profile</p>
+                </div>
+              </div>
+              <div class="chart-canvas-box">
+                <canvas id="chargingCurveChart"></canvas>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- Section 4: Cell Pack Matrix & Alerts Panel -->
+        <section class="bottom-grid">
+          <!-- Cell Pack Matrix -->
+          <article id="cells-section" class="card cells-card">
+            <div class="card-header-flex">
+              <div>
+                <h2 class="section-title">16-Module Cell Pack Matrix</h2>
+                <p class="section-subtitle">Per-module voltage &amp; thermal balance across pack bays A–D</p>
+              </div>
+              <button id="balanceCellsBtn" type="button" class="btn btn-sm btn-outline">Run Cell Balance</button>
+            </div>
+            <div id="cellMatrixGrid" class="cell-matrix-grid" aria-label="Battery module telemetry grid">
+              <!-- Populated by app.js -->
+            </div>
+            <div class="matrix-legend">
+              <span><i class="dot-ind optimal"></i> Optimal (20–36°C)</span>
+              <span><i class="dot-ind warning"></i> Warm (36–41°C)</span>
+              <span><i class="dot-ind critical"></i> Hot (&gt;41°C)</span>
+              <span class="ml-auto mono-num" id="matrixSummary">Max ΔV: 11 mV • Balancing: Passive</span>
+            </div>
+          </article>
+
+          <!-- Battery Alerts & Notifications -->
+          <article id="alerts-section" class="card alerts-card">
+            <div class="card-header-flex">
+              <div class="alerts-title-wrap">
+                <h2 class="section-title">Battery Alerts &amp; Notifications</h2>
+                <span id="unreadAlertsCount" class="alert-counter-pill">3 Active</span>
+              </div>
+              <div class="alert-actions">
+                <button id="simulateAlertBtn" type="button" class="btn btn-sm btn-outline">Test Alert</button>
+                <button id="clearAlertsBtn" type="button" class="btn btn-sm btn-ghost">Clear Read</button>
+              </div>
+            </div>
+
+            <div class="alert-filter-row" role="tablist" aria-label="Filter alerts by severity">
+              <button type="button" class="filter-chip active" data-filter="all">All</button>
+              <button type="button" class="filter-chip" data-filter="critical">Critical</button>
+              <button type="button" class="filter-chip" data-filter="warning">Warning</button>
+              <button type="button" class="filter-chip" data-filter="info">System Info</button>
+            </div>
+
+            <ul id="alertsList" class="alerts-list" aria-live="polite">
+              <!-- Populated by app.js -->
+            </ul>
+          </article>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toastNotification" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
