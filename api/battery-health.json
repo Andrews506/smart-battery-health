@@ -1,0 +1,45 @@
+{
+  "apiVersion": "1.0",
+  "source": "VoltPulse Cloud BMS Telemetry",
+  "vehicles": {
+    "ev-apex-01": {
+      "soh": 94.6,
+      "degradationRatePer100Cycles": 1.69,
+      "capacityRetentionKwh": 77.6,
+      "nominalCapacityKwh": 82.0,
+      "cycles": 318,
+      "maxCycles": 1500,
+      "internalResistanceMohm": 18.4,
+      "remainingLifeYears": 6.8,
+      "cycleLabels": ["0", "50", "100", "150", "200", "250", "318"],
+      "degradationActual": [100, 99.1, 98.3, 97.4, 96.5, 95.6, 94.6],
+      "degradationBaseline": [100, 98.8, 97.6, 96.3, 95.1, 93.8, 92.5]
+    },
+    "ev-volt-02": {
+      "soh": 97.2,
+      "degradationRatePer100Cycles": 1.97,
+      "capacityRetentionKwh": 92.3,
+      "nominalCapacityKwh": 95.0,
+      "cycles": 142,
+      "maxCycles": 1800,
+      "internalResistanceMohm": 14.9,
+      "remainingLifeYears": 8.4,
+      "cycleLabels": ["0", "25", "50", "75", "100", "125", "142"],
+      "degradationActual": [100, 99.6, 99.1, 98.7, 98.2, 97.7, 97.2],
+      "degradationBaseline": [100, 99.2, 98.5, 97.8, 97.0, 96.3, 95.5]
+    },
+    "ev-eco-03": {
+      "soh": 88.4,
+      "degradationRatePer100Cycles": 1.34,
+      "capacityRetentionKwh": 51.3,
+      "nominalCapacityKwh": 58.0,
+      "cycles": 864,
+      "maxCycles": 3000,
+      "internalResistanceMohm": 23.8,
+      "remainingLifeYears": 5.5,
+      "cycleLabels": ["0", "150", "300", "450", "600", "750", "864"],
+      "degradationActual": [100, 97.9, 95.8, 93.7, 91.9, 90.1, 88.4],
+      "degradationBaseline": [100, 97.5, 95.0, 92.8, 90.6, 88.5, 86.4]
+    }
+  }
+}

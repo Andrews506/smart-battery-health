@@ -13,12 +13,15 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
 
-  <!-- Chart.js -->
+  <!-- Chart.js & Leaflet Map -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" defer></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
 
   <!-- Styles & Scripts -->
   <link rel="stylesheet" href="css/styles.css" />
   <script src="js/data.js" defer></script>
+  <script src="js/api.js" defer></script>
   <script src="js/charts.js" defer></script>
   <script src="js/app.js" defer></script>
 </head>
@@ -60,6 +63,14 @@
         <a href="#charging-section" class="nav-item" data-section="charging-section">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
           <span>Charging &amp; SoC</span>
+        </a>
+        <a href="#environment-section" class="nav-item" data-section="environment-section">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/><circle cx="12" cy="12" r="4"/></svg>
+          <span>Weather &amp; History</span>
+        </a>
+        <a href="#stations-section" class="nav-item" data-section="stations-section">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z"/><circle cx="12" cy="10" r="3"/></svg>
+          <span>Charging Map</span>
         </a>
         <a href="#analytics-section" class="nav-item" data-section="analytics-section">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 3 5-6"/></svg>
@@ -167,7 +178,15 @@
                   <span class="meta-k">Est. Remaining Life</span>
                   <span id="remainingLife" class="meta-v mono-num">6.8 Years</span>
                 </div>
+                <div class="meta-item">
+                  <span class="meta-k">Degradation Rate</span>
+                  <span id="degradationRate" class="meta-v mono-num">1.69% / 100 cyc</span>
+                </div>
               </div>
+            </div>
+            <div class="api-source-bar">
+              <span id="healthApiSource" class="api-badge">Syncing Battery Health API...</span>
+              <button id="refreshHealthBtn" type="button" class="api-refresh-link">Refresh</button>
             </div>
           </article>
 
@@ -420,12 +439,115 @@
           </article>
         </section>
 
+        <!-- Section 2B: Weather API & Charging History API -->
+        <section id="environment-section" class="api-dual-grid" aria-label="Ambient Weather and Charging History">
+          <!-- Weather API Card -->
+          <article class="card weather-card">
+            <div class="card-header-flex">
+              <div>
+                <h2 class="section-title">Ambient Weather &amp; Thermal Impact</h2>
+                <p id="weatherLocationLabel" class="section-subtitle">San Francisco, CA • Open-Meteo API</p>
+              </div>
+              <div class="api-head-actions">
+                <span id="weatherApiSource" class="api-badge">Loading...</span>
+                <button id="weatherGpsBtn" type="button" class="btn btn-sm btn-outline" title="Use my current location">GPS</button>
+                <button id="refreshWeatherBtn" type="button" class="btn btn-sm btn-ghost" title="Refresh weather">↻</button>
+              </div>
+            </div>
+
+            <form id="locationSearchForm" class="location-search-row">
+              <label for="citySearchInput" class="sr-only">Search city for weather and nearby chargers</label>
+              <input id="citySearchInput" type="text" class="text-input" placeholder="Search city (e.g., Bengaluru, Austin, London)..." />
+              <button type="submit" class="btn btn-sm btn-primary">Search</button>
+            </form>
+
+            <div id="weatherLoading" class="api-loading hidden">
+              <span class="spinner" aria-hidden="true"></span>
+              <span>Fetching live weather conditions...</span>
+            </div>
+            <div id="weatherError" class="api-error hidden" role="alert">
+              <span id="weatherErrorMsg">Unable to load live weather.</span>
+              <button id="retryWeatherBtn" type="button" class="btn btn-sm btn-outline">Retry</button>
+            </div>
+
+            <div id="weatherContent" class="weather-body">
+              <div class="weather-hero">
+                <div id="weatherIcon" class="weather-emoji" aria-hidden="true">⛅</div>
+                <div>
+                  <div id="weatherTemp" class="kpi-value mono-num">-- °C</div>
+                  <div id="weatherCondition" class="kpi-sub">Loading weather...</div>
+                </div>
+              </div>
+              <div class="weather-metrics-grid">
+                <div class="mini-stat">
+                  <span class="meta-k">Feels Like</span>
+                  <span id="weatherFeelsLike" class="meta-v mono-num">-- °C</span>
+                </div>
+                <div class="mini-stat">
+                  <span class="meta-k">Humidity</span>
+                  <span id="weatherHumidity" class="meta-v mono-num">--%</span>
+                </div>
+                <div class="mini-stat">
+                  <span class="meta-k">Wind Speed</span>
+                  <span id="weatherWind" class="meta-v mono-num">-- km/h</span>
+                </div>
+              </div>
+              <div class="weather-advice-box">
+                <span class="meta-k">EV Pack Thermal Advisory</span>
+                <p id="weatherThermalAdvice" class="advice-text">Evaluating ambient impact on battery efficiency...</p>
+              </div>
+            </div>
+          </article>
+
+          <!-- Charging History API Card -->
+          <article class="card charging-history-card">
+            <div class="card-header-flex">
+              <div>
+                <h2 class="section-title">Charging History &amp; Sessions</h2>
+                <p class="section-subtitle">Recent AC/DC charging logs synced via Charging API</p>
+              </div>
+              <div class="api-head-actions">
+                <span id="chargingApiSource" class="api-badge">Syncing...</span>
+                <button id="logSessionBtn" type="button" class="btn btn-sm btn-outline">+ Log Current</button>
+                <button id="refreshChargingBtn" type="button" class="btn btn-sm btn-ghost" title="Refresh charging history">↻</button>
+              </div>
+            </div>
+
+            <div id="chargingHistoryLoading" class="api-loading hidden">
+              <span class="spinner" aria-hidden="true"></span>
+              <span>Fetching charging session history...</span>
+            </div>
+            <div id="chargingHistoryError" class="api-error hidden" role="alert">
+              <span id="chargingHistoryErrorMsg">Could not load charging history.</span>
+              <button id="retryChargingBtn" type="button" class="btn btn-sm btn-outline">Retry</button>
+            </div>
+
+            <div class="history-table-wrap">
+              <table class="history-table">
+                <thead>
+                  <tr>
+                    <th>Station / Date</th>
+                    <th>Type</th>
+                    <th>SoC</th>
+                    <th>Energy</th>
+                    <th>Peak</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="chargingHistoryBody">
+                  <!-- Populated via Charging API -->
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
         <!-- Section 3: Performance Charts (Chart.js) -->
         <section id="analytics-section" class="charts-section" aria-label="Battery Performance Charts">
           <div class="section-bar">
             <div>
               <h2 class="section-title">Battery Performance Analytics</h2>
-              <p class="section-subtitle">Interactive Chart.js telemetry across voltage, thermal load, degradation, and efficiency</p>
+              <p class="section-subtitle">Interactive Chart.js telemetry across voltage, current, temperature, SoC, and battery health <span id="analyticsApiSource" class="api-badge ml-inline">Syncing...</span></p>
             </div>
             <div class="timeframe-tabs" role="tablist" aria-label="Chart timeframe">
               <button type="button" class="tab-btn active" data-range="live">Live Stream</button>
@@ -449,6 +571,23 @@
               </div>
               <div class="chart-canvas-box">
                 <canvas id="voltageTempChart"></canvas>
+              </div>
+            </article>
+
+            <!-- Chart 1B: SoC & Current Telemetry -->
+            <article class="card chart-card chart-wide">
+              <div class="chart-card-head">
+                <div>
+                  <h3 class="chart-title">State of Charge (SoC) &amp; Current Telemetry</h3>
+                  <p class="chart-desc">Dual-axis battery SoC (%) vs. pack current flow (A) over time</p>
+                </div>
+                <div class="chart-legend-pills">
+                  <span class="legend-dot emerald">SoC (%)</span>
+                  <span class="legend-dot indigo">Current (A)</span>
+                </div>
+              </div>
+              <div class="chart-canvas-box">
+                <canvas id="socCurrentChart"></canvas>
               </div>
             </article>
 
@@ -490,6 +629,49 @@
                 <canvas id="chargingCurveChart"></canvas>
               </div>
             </article>
+          </div>
+        </section>
+
+        <!-- Section 3B: Nearby EV Charging Stations Map (Charging Station API) -->
+        <section id="stations-section" class="card stations-section" aria-label="Nearby EV Charging Stations Map">
+          <div class="card-header-flex stations-header">
+            <div>
+              <h2 class="section-title">Nearby EV Charging Stations Map</h2>
+              <p class="section-subtitle">Real-time station discovery via OpenStreetMap Overpass API &amp; Leaflet</p>
+            </div>
+            <div class="stations-controls">
+              <span id="stationsApiSource" class="api-badge">Loading Map...</span>
+              <label for="stationRadiusSelect" class="sr-only">Search radius</label>
+              <select id="stationRadiusSelect" class="select-control">
+                <option value="5">Within 5 km</option>
+                <option value="10" selected>Within 10 km</option>
+                <option value="25">Within 25 km</option>
+              </select>
+              <button id="locateStationsBtn" type="button" class="btn btn-sm btn-outline">Use My Location</button>
+              <button id="refreshStationsBtn" type="button" class="btn btn-sm btn-primary">Find Chargers</button>
+            </div>
+          </div>
+
+          <div id="stationsLoading" class="api-loading hidden">
+            <span class="spinner" aria-hidden="true"></span>
+            <span>Scanning nearby EV charging stations...</span>
+          </div>
+          <div id="stationsError" class="api-error hidden" role="alert">
+            <span id="stationsErrorMsg">Unable to query charging stations.</span>
+            <button id="retryStationsBtn" type="button" class="btn btn-sm btn-outline">Retry</button>
+          </div>
+
+          <div class="stations-layout">
+            <div id="chargingStationsMap" class="stations-map" role="region" aria-label="Interactive EV charging stations map"></div>
+            <div class="stations-list-panel">
+              <div class="stations-list-head">
+                <span class="meta-k">Discovered Chargers</span>
+                <span id="stationsCountBadge" class="status-pill status-charging">0 Found</span>
+              </div>
+              <ul id="stationsList" class="stations-list">
+                <!-- Populated via Charging Station API -->
+              </ul>
+            </div>
           </div>
         </section>
 

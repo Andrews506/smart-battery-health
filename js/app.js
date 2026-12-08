@@ -11,6 +11,17 @@
   let simTimer = null;
   let cellModules = [];
   let liveBuffers = {};
+  let socCurrentCache = {};
+  let chargingHistoryCache = {};
+  let locationState = {
+    lat: 37.7749,
+    lon: -122.4194,
+    label: "San Francisco, CA"
+  };
+  let leafletMap = null;
+  let stationLayerGroup = null;
+  let userLocationMarker = null;
+  let stationMarkersById = {};
 
   // Initialize live telemetry buffers for each vehicle
   vehicles.forEach((v) => {
@@ -139,6 +150,9 @@
     document.getElementById("cycleCount").textContent = `${v.cycles.toLocaleString()} / ${v.maxCycles.toLocaleString()}`;
     document.getElementById("internalResistance").textContent = `${v.internalResistanceMohm.toFixed(1)} mΩ`;
     document.getElementById("remainingLife").textContent = `${v.remainingLifeYears.toFixed(1)} Years`;
+    const degRate = v.degradationRatePer100Cycles || Number((((100 - v.soh) / Math.max(1, v.cycles)) * 100).toFixed(2));
+    const degRateEl = document.getElementById("degradationRate");
+    if (degRateEl) degRateEl.textContent = `${degRate.toFixed(2)}% / 100 cyc`;
 
     // 2. Temperature
     document.getElementById("tempValue").textContent = `${v.temperature.toFixed(1)} °C`;
@@ -422,7 +436,13 @@
     lastSyncTime.textContent = `Last packet ${nowLabel} • CAN-FD Bus`;
     renderDashboard();
     if (activeTimeframe === "live") {
-      window.EVCharts.pushLivePoint(nowLabel, Number(v.voltage.toFixed(1)), Number(v.temperature.toFixed(1)));
+      window.EVCharts.pushLivePoint(
+        nowLabel,
+        Number(v.voltage.toFixed(1)),
+        Number(v.temperature.toFixed(1)),
+        v.soc,
+        v.current
+      );
     }
   }
 
@@ -499,7 +519,7 @@
         tab.classList.add("active");
         activeTimeframe = tab.dataset.range;
         const v = getActiveVehicle();
-        window.EVCharts.initOrUpdateAll(v, activeTimeframe, liveBuffers[v.id]);
+        window.EVCharts.initOrUpdateAll(v, activeTimeframe, liveBuffers[v.id], socCurrentCache[v.id]);
       });
     });
 
@@ -579,7 +599,70 @@
       themeIconSun.classList.toggle("hidden", next === "dark");
       themeIconMoon.classList.toggle("hidden", next === "light");
       const v = getActiveVehicle();
-      window.EVCharts.initOrUpdateAll(v, activeTimeframe, liveBuffers[v.id]);
+      window.EVCharts.initOrUpdateAll(v, activeTimeframe, liveBuffers[v.id], socCurrentCache[v.id]);
+    });
+
+    // API Refresh & Interactive Listeners
+    document.getElementById("refreshHealthBtn").addEventListener("click", () => syncBatteryHealthApi(getActiveVehicle(), true));
+    document.getElementById("refreshChargingBtn").addEventListener("click", () => syncChargingHistoryApi(activeVehicleId, true));
+    document.getElementById("retryChargingBtn").addEventListener("click", () => syncChargingHistoryApi(activeVehicleId, true));
+    document.getElementById("refreshWeatherBtn").addEventListener("click", () => syncWeatherApi(true));
+    document.getElementById("retryWeatherBtn").addEventListener("click", () => syncWeatherApi(true));
+    document.getElementById("refreshStationsBtn").addEventListener("click", () => syncChargingStationsApi(true));
+    document.getElementById("retryStationsBtn").addEventListener("click", () => syncChargingStationsApi(true));
+    document.getElementById("stationRadiusSelect").addEventListener("change", () => syncChargingStationsApi(true));
+
+    document.getElementById("weatherGpsBtn").addEventListener("click", requestUserGeolocation);
+    document.getElementById("locateStationsBtn").addEventListener("click", requestUserGeolocation);
+
+    document.getElementById("locationSearchForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = document.getElementById("citySearchInput");
+      const query = (input.value || "").trim();
+      if (!query) return;
+      try {
+        setWeatherLoading(true);
+        const geo = await window.EVApi.geocodeCity(query);
+        locationState = geo;
+        showToast(`Location updated to ${geo.label}`);
+        await Promise.all([syncWeatherApi(false), syncChargingStationsApi(false)]);
+      } catch (err) {
+        setWeatherError(err.message || "Could not locate city");
+      } finally {
+        setWeatherLoading(false);
+      }
+    });
+
+    document.getElementById("logSessionBtn").addEventListener("click", () => {
+      const v = getActiveVehicle();
+      const history = chargingHistoryCache[v.id] || [];
+      const powerKw = Number(((v.voltage * Math.abs(v.current)) / 1000).toFixed(1));
+      const added = Math.max(4.2, Number(v.energyAddedKwh.toFixed(1)));
+      const nowStr = new Date().toISOString().slice(0, 16).replace("T", " ");
+      history.unshift({
+        sessionId: `CHG-${Math.floor(1000 + Math.random() * 9000)}`,
+        date: nowStr,
+        station: locationState.label.split(",")[0] + " Live Charger",
+        type: v.mode === "ac_charge" ? "AC Level 2" : "DC Fast (CCS2)",
+        socRange: `${Math.max(5, Math.round(v.soc - 12))}% → ${Math.round(v.soc)}%`,
+        energyKwh: added,
+        peakKw: Math.max(7.4, powerKw),
+        durationMin: Math.max(12, Math.round((added / Math.max(7, powerKw)) * 60)),
+        status: v.mode === "fast_charge" || v.mode === "ac_charge" ? "Active" : "Logged"
+      });
+      chargingHistoryCache[v.id] = history;
+      renderChargingHistory(history);
+      showToast(`Logged charging session for ${v.shortName}`);
+    });
+
+    document.getElementById("stationsList").addEventListener("click", (e) => {
+      const item = e.target.closest("[data-station-id]");
+      if (!item || !leafletMap) return;
+      const marker = stationMarkersById[item.dataset.stationId];
+      if (marker) {
+        leafletMap.flyTo(marker.getLatLng(), 14, { duration: 0.7 });
+        marker.openPopup();
+      }
     });
 
     // Export diagnostic report
@@ -611,12 +694,280 @@
     });
   }
 
+  // =========================================================================
+  // API Integration Controllers (Health, Charging, Weather, Stations, Analytics)
+  // =========================================================================
+
+  function setApiBadge(id, text, stateClass) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = text;
+    el.className = `api-badge ${stateClass || ""}`.trim();
+  }
+
+  async function syncBatteryHealthApi(vehicle, notify) {
+    setApiBadge("healthApiSource", "Syncing...", "loading");
+    try {
+      const res = await window.EVApi.fetchBatteryHealth(vehicle.id);
+      const d = res.data;
+      vehicle.soh = d.soh;
+      vehicle.degradationRatePer100Cycles = d.degradationRatePer100Cycles;
+      vehicle.cycles = d.cycles;
+      vehicle.maxCycles = d.maxCycles;
+      vehicle.internalResistanceMohm = d.internalResistanceMohm;
+      vehicle.remainingLifeYears = d.remainingLifeYears;
+      vehicle.cycleLabels = d.cycleLabels;
+      vehicle.degradationActual = d.degradationActual;
+      vehicle.degradationBaseline = d.degradationBaseline;
+      setApiBadge("healthApiSource", res.source, res.source.includes("API") ? "live" : "demo");
+      renderDashboard();
+      window.EVCharts.initOrUpdateAll(vehicle, activeTimeframe, liveBuffers[vehicle.id], socCurrentCache[vehicle.id]);
+      if (notify) showToast(`Battery Health synced (${res.source})`);
+    } catch (err) {
+      setApiBadge("healthApiSource", "Sync Error", "error");
+    }
+  }
+
+  function renderChargingHistory(list) {
+    const tbody = document.getElementById("chargingHistoryBody");
+    if (!tbody) return;
+    if (!list || list.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">No charging sessions recorded yet.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = list
+      .map(
+        (s) => `
+          <tr>
+            <td>
+              <div class="hist-station">${s.station}</div>
+              <div class="hist-date mono-num">${s.date} • ${s.sessionId}</div>
+            </td>
+            <td>${s.type}</td>
+            <td class="mono-num">${s.socRange}</td>
+            <td class="mono-num">${Number(s.energyKwh).toFixed(1)} kWh</td>
+            <td class="mono-num">${s.peakKw} kW</td>
+            <td><span class="status-pill ${s.status === "Active" ? "status-charging" : "status-optimal"}">${s.status}</span></td>
+          </tr>
+        `
+      )
+      .join("");
+  }
+
+  async function syncChargingHistoryApi(vehicleId, notify) {
+    const loadingEl = document.getElementById("chargingHistoryLoading");
+    const errEl = document.getElementById("chargingHistoryError");
+    loadingEl.classList.remove("hidden");
+    errEl.classList.add("hidden");
+    setApiBadge("chargingApiSource", "Fetching...", "loading");
+
+    try {
+      const res = await window.EVApi.fetchChargingHistory(vehicleId);
+      chargingHistoryCache[vehicleId] = res.data;
+      renderChargingHistory(res.data);
+      setApiBadge("chargingApiSource", res.source, res.source.includes("API") ? "live" : "demo");
+      if (notify) showToast(`Charging history updated (${res.data.length} sessions)`);
+    } catch (err) {
+      document.getElementById("chargingHistoryErrorMsg").textContent = err.message || "Failed to load charging history";
+      errEl.classList.remove("hidden");
+      setApiBadge("chargingApiSource", "Error", "error");
+    } finally {
+      loadingEl.classList.add("hidden");
+    }
+  }
+
+  async function syncAnalyticsApi(vehicleId) {
+    setApiBadge("analyticsApiSource", "Syncing...", "loading");
+    try {
+      const res = await window.EVApi.fetchAnalyticsSeries(vehicleId);
+      socCurrentCache[vehicleId] = res.data;
+      setApiBadge("analyticsApiSource", res.source, res.source.includes("API") ? "live" : "demo");
+      const v = getActiveVehicle();
+      window.EVCharts.initOrUpdateAll(v, activeTimeframe, liveBuffers[v.id], socCurrentCache[v.id]);
+    } catch (err) {
+      setApiBadge("analyticsApiSource", "Local Buffer", "demo");
+    }
+  }
+
+  function setWeatherLoading(isLoading) {
+    document.getElementById("weatherLoading").classList.toggle("hidden", !isLoading);
+  }
+
+  function setWeatherError(msg) {
+    const errEl = document.getElementById("weatherError");
+    if (msg) {
+      document.getElementById("weatherErrorMsg").textContent = msg;
+      errEl.classList.remove("hidden");
+    } else {
+      errEl.classList.add("hidden");
+    }
+  }
+
+  async function syncWeatherApi(notify) {
+    setWeatherLoading(true);
+    setWeatherError(null);
+    setApiBadge("weatherApiSource", "Fetching...", "loading");
+    document.getElementById("weatherLocationLabel").textContent = `${locationState.label} • Open-Meteo API`;
+
+    try {
+      const w = await window.EVApi.fetchWeather(locationState.lat, locationState.lon);
+      document.getElementById("weatherIcon").textContent = w.icon;
+      document.getElementById("weatherTemp").textContent = `${w.temperatureC.toFixed(1)} °C`;
+      document.getElementById("weatherCondition").textContent = `${w.condition} • Updated ${w.updatedAt.slice(11, 16)}`;
+      document.getElementById("weatherFeelsLike").textContent = `${w.apparentC.toFixed(1)} °C`;
+      document.getElementById("weatherHumidity").textContent = `${w.humidityPct}%`;
+      document.getElementById("weatherWind").textContent = `${w.windKmh.toFixed(1)} km/h`;
+      document.getElementById("weatherThermalAdvice").textContent = w.thermalAdvice;
+      setApiBadge("weatherApiSource", w.source, "live");
+      if (notify) showToast(`Live weather updated for ${locationState.label}`);
+    } catch (err) {
+      setWeatherError(`Weather API unavailable (${err.message}). Showing cached thermal baseline.`);
+      document.getElementById("weatherIcon").textContent = "⛅";
+      document.getElementById("weatherTemp").textContent = "22.5 °C";
+      document.getElementById("weatherCondition").textContent = "Demo Ambient Fallback";
+      document.getElementById("weatherFeelsLike").textContent = "22.0 °C";
+      document.getElementById("weatherHumidity").textContent = "54%";
+      document.getElementById("weatherWind").textContent = "12.0 km/h";
+      document.getElementById("weatherThermalAdvice").textContent = "Optimal ambient temperature range for EV battery longevity.";
+      setApiBadge("weatherApiSource", "Fallback Cache", "demo");
+    } finally {
+      setWeatherLoading(false);
+    }
+  }
+
+  function initMapIfNeeded() {
+    if (leafletMap || typeof L === "undefined") return;
+    const mapEl = document.getElementById("chargingStationsMap");
+    if (!mapEl) return;
+    leafletMap = L.map(mapEl).setView([locationState.lat, locationState.lon], 13);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: "&copy; OpenStreetMap contributors"
+    }).addTo(leafletMap);
+    stationLayerGroup = L.layerGroup().addTo(leafletMap);
+  }
+
+  function renderStationsOnMapAndList(stations) {
+    const listEl = document.getElementById("stationsList");
+    document.getElementById("stationsCountBadge").textContent = `${stations.length} Found`;
+
+    listEl.innerHTML = stations
+      .map(
+        (s) => `
+          <li class="station-item" data-station-id="${s.id}">
+            <div class="station-top">
+              <span class="station-name">${s.name}</span>
+              <span class="station-dist mono-num">${s.distanceKm} km</span>
+            </div>
+            <div class="station-meta">
+              <span>${s.operator}</span>
+              <span>•</span>
+              <span>${s.power}</span>
+            </div>
+            <div class="station-tags">
+              <span class="status-pill status-optimal">${s.status}</span>
+              <span class="mono-num station-sockets">${s.sockets} bays</span>
+            </div>
+          </li>
+        `
+      )
+      .join("");
+
+    initMapIfNeeded();
+    if (!leafletMap || !stationLayerGroup) return;
+
+    stationLayerGroup.clearLayers();
+    stationMarkersById = {};
+
+    if (userLocationMarker) {
+      leafletMap.removeLayer(userLocationMarker);
+    }
+    userLocationMarker = L.circleMarker([locationState.lat, locationState.lon], {
+      radius: 8,
+      color: "#00e5ff",
+      fillColor: "#00e5ff",
+      fillOpacity: 0.9,
+      weight: 2
+    })
+      .bindPopup(`<strong>Your EV Location</strong><br/>${locationState.label}`)
+      .addTo(leafletMap);
+
+    stations.forEach((s) => {
+      const marker = L.circleMarker([s.lat, s.lon], {
+        radius: 8,
+        color: "#ffffff",
+        fillColor: "#10b981",
+        fillOpacity: 0.92,
+        weight: 2
+      }).bindPopup(
+        `<strong>${s.name}</strong><br/>Operator: ${s.operator}<br/>Power: ${s.power}<br/>Distance: ${s.distanceKm} km`
+      );
+      marker.addTo(stationLayerGroup);
+      stationMarkersById[s.id] = marker;
+    });
+
+    leafletMap.setView([locationState.lat, locationState.lon], 13);
+    setTimeout(() => leafletMap.invalidateSize(), 120);
+  }
+
+  async function syncChargingStationsApi(notify) {
+    const loadingEl = document.getElementById("stationsLoading");
+    const errEl = document.getElementById("stationsError");
+    const radiusKm = Number(document.getElementById("stationRadiusSelect").value || 10);
+
+    loadingEl.classList.remove("hidden");
+    errEl.classList.add("hidden");
+    setApiBadge("stationsApiSource", "Scanning...", "loading");
+
+    try {
+      const res = await window.EVApi.fetchNearbyChargingStations(
+        locationState.lat,
+        locationState.lon,
+        radiusKm,
+        locationState.label
+      );
+      renderStationsOnMapAndList(res.stations);
+      setApiBadge("stationsApiSource", res.source, res.isDemoFallback ? "demo" : "live");
+      if (notify) showToast(`Found ${res.stations.length} charging stations near ${locationState.label}`);
+    } catch (err) {
+      document.getElementById("stationsErrorMsg").textContent = err.message || "Unable to load charging stations";
+      errEl.classList.remove("hidden");
+      setApiBadge("stationsApiSource", "Error", "error");
+    } finally {
+      loadingEl.classList.add("hidden");
+    }
+  }
+
+  function requestUserGeolocation() {
+    if (!navigator.geolocation) {
+      showToast("Geolocation is not supported by your browser");
+      return;
+    }
+    showToast("Detecting your GPS coordinates...");
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        locationState = {
+          lat: Number(pos.coords.latitude.toFixed(4)),
+          lon: Number(pos.coords.longitude.toFixed(4)),
+          label: `GPS (${pos.coords.latitude.toFixed(2)}, ${pos.coords.longitude.toFixed(2)})`
+        };
+        await Promise.all([syncWeatherApi(true), syncChargingStationsApi(true)]);
+      },
+      () => {
+        showToast("Location permission denied — using default city coordinates");
+      },
+      { timeout: 8000 }
+    );
+  }
+
   function switchVehicle(id) {
     activeVehicleId = id;
     const v = getActiveVehicle();
     buildCellModules(v);
     renderDashboard();
-    window.EVCharts.initOrUpdateAll(v, activeTimeframe, liveBuffers[v.id]);
+    syncBatteryHealthApi(v, false);
+    syncChargingHistoryApi(v.id, false);
+    syncAnalyticsApi(v.id);
     showToast(`Loaded telemetry for ${v.name}`);
   }
 
@@ -624,8 +975,16 @@
     const v = getActiveVehicle();
     buildCellModules(v);
     renderDashboard();
-    window.EVCharts.initOrUpdateAll(v, activeTimeframe, liveBuffers[v.id]);
+    window.EVCharts.initOrUpdateAll(v, activeTimeframe, liveBuffers[v.id], socCurrentCache[v.id]);
     bindEvents();
+
+    // Kick off all API integrations in parallel via JavaScript Fetch
+    syncBatteryHealthApi(v, false);
+    syncChargingHistoryApi(v.id, false);
+    syncAnalyticsApi(v.id);
+    syncWeatherApi(false);
+    syncChargingStationsApi(false);
+
     simTimer = setInterval(stepLiveSimulation, 2500);
   }
 

@@ -61,13 +61,14 @@ window.EVCharts = (function () {
     };
   }
 
-  function initOrUpdateAll(vehicle, timeframe, liveBuffer) {
+  function initOrUpdateAll(vehicle, timeframe, liveBuffer, socCurrentSeries) {
     if (typeof Chart === "undefined") {
       return;
     }
     const palette = getPalette();
 
     renderVoltageTempChart(vehicle, timeframe, liveBuffer, palette);
+    renderSocCurrentChart(vehicle, socCurrentSeries, palette);
     renderSohDegradationChart(vehicle, palette);
     renderEnergyEfficiencyChart(vehicle, palette);
     renderChargingCurveChart(vehicle, palette);
@@ -305,18 +306,105 @@ window.EVCharts = (function () {
     });
   }
 
-  function pushLivePoint(label, voltage, temp) {
-    const chart = instances.voltageTemp;
-    if (!chart) return;
-    chart.data.labels.push(label);
-    chart.data.datasets[0].data.push(voltage);
-    chart.data.datasets[1].data.push(temp);
-    if (chart.data.labels.length > 10) {
-      chart.data.labels.shift();
-      chart.data.datasets[0].data.shift();
-      chart.data.datasets[1].data.shift();
+  function renderSocCurrentChart(vehicle, socCurrentSeries, palette) {
+    const ctx = document.getElementById("socCurrentChart");
+    if (!ctx) return;
+
+    const labels = (socCurrentSeries && socCurrentSeries.labels) ? [...socCurrentSeries.labels] : ["-25m", "-20m", "-15m", "-10m", "-5m", "Now"];
+    const socData = (socCurrentSeries && socCurrentSeries.soc) ? [...socCurrentSeries.soc] : [vehicle.soc - 4, vehicle.soc - 3, vehicle.soc - 2, vehicle.soc - 1, vehicle.soc, vehicle.soc];
+    const currentData = (socCurrentSeries && socCurrentSeries.current) ? [...socCurrentSeries.current] : [vehicle.current, vehicle.current, vehicle.current, vehicle.current, vehicle.current, vehicle.current];
+
+    if (instances.socCurrent) {
+      instances.socCurrent.destroy();
     }
-    chart.update("none");
+
+    const baseOpts = commonOptions(palette);
+    instances.socCurrent = new Chart(ctx, {
+      type: "line",
+      data: {
+        labels,
+        datasets: [
+          {
+            label: "State of Charge (%)",
+            data: socData,
+            borderColor: palette.emerald,
+            backgroundColor: palette.emeraldFill,
+            borderWidth: 2.4,
+            fill: true,
+            tension: 0.35,
+            pointRadius: 3,
+            yAxisID: "y"
+          },
+          {
+            label: "Pack Current (A)",
+            data: currentData,
+            borderColor: palette.indigo,
+            backgroundColor: "rgba(129, 140, 248, 0.14)",
+            borderWidth: 2.2,
+            fill: false,
+            tension: 0.35,
+            pointRadius: 3,
+            yAxisID: "y1"
+          }
+        ]
+      },
+      options: {
+        ...baseOpts,
+        scales: {
+          x: baseOpts.scales.x,
+          y: {
+            type: "linear",
+            position: "left",
+            min: 0,
+            max: 100,
+            grid: { color: palette.grid },
+            ticks: {
+              color: palette.emerald,
+              font: { family: "'JetBrains Mono', monospace", size: 10 },
+              callback: (v) => `${v}%`
+            }
+          },
+          y1: {
+            type: "linear",
+            position: "right",
+            grid: { drawOnChartArea: false },
+            ticks: {
+              color: palette.indigo,
+              font: { family: "'JetBrains Mono', monospace", size: 10 },
+              callback: (v) => `${v}A`
+            }
+          }
+        }
+      }
+    });
+  }
+
+  function pushLivePoint(label, voltage, temp, soc, current) {
+    const chart = instances.voltageTemp;
+    if (chart) {
+      chart.data.labels.push(label);
+      chart.data.datasets[0].data.push(voltage);
+      chart.data.datasets[1].data.push(temp);
+      if (chart.data.labels.length > 10) {
+        chart.data.labels.shift();
+        chart.data.datasets[0].data.shift();
+        chart.data.datasets[1].data.shift();
+      }
+      chart.update("none");
+    }
+
+    const scChart = instances.socCurrent;
+    if (scChart && typeof soc === "number" && typeof current === "number") {
+      scChart.data.labels.push(label);
+      scChart.data.datasets[0].data.push(Number(soc.toFixed(1)));
+      scChart.data.datasets[1].data.push(Number(current.toFixed(1)));
+      if (scChart.data.labels.length > 10) {
+        scChart.data.labels.shift();
+        scChart.data.datasets[0].data.shift();
+        scChart.data.datasets[1].data.shift();
+      }
+      scChart.update("none");
+    }
   }
 
   return {
