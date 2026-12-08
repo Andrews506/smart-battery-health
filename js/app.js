@@ -22,6 +22,7 @@
   let stationLayerGroup = null;
   let userLocationMarker = null;
   let stationMarkersById = {};
+  let activeOperationModalKey = null;
 
   // Initialize live telemetry buffers for each vehicle
   vehicles.forEach((v) => {
@@ -297,6 +298,326 @@
     renderCellMatrix(deltaMv);
     renderAlerts();
     renderVehicleSelectors();
+    renderOperationButtons(v, deltaMv, minT, maxT, powerKw, estRange, degRate);
+    if (activeOperationModalKey) {
+      renderOperationModalContent(activeOperationModalKey);
+    }
+  }
+
+  function renderOperationButtons(v, deltaMv, minT, maxT, powerKw, estRange, degRate) {
+    // 1. Battery Health
+    const healthCond = v.soh >= 90 ? "Condition: Optimal" : v.soh >= 82 ? "Condition: Good" : "Condition: Service Due";
+    document.getElementById("opValHealth").textContent = `${v.soh.toFixed(1)}%`;
+    document.getElementById("opSubHealth").textContent = healthCond;
+
+    // 2. Battery Temperature
+    const tempCond = v.temperature > 41 ? "Thermal Alert" : v.temperature > 36 ? "Warm Load" : "Normal Thermal";
+    document.getElementById("opValTemp").textContent = `${v.temperature.toFixed(1)} °C`;
+    document.getElementById("opSubTemp").textContent = `${tempCond} • ${minT.toFixed(1)}–${maxT.toFixed(1)}°C`;
+
+    // 3. Battery Voltage
+    document.getElementById("opValVoltage").textContent = `${v.voltage.toFixed(1)} V`;
+    document.getElementById("opSubVoltage").textContent = `${v.architecture.split("•")[0].trim()} • Δ ${deltaMv} mV`;
+
+    // 4. Battery Current
+    const curSign = v.current >= 0 ? "+" : "-";
+    const curDir = v.current > 2 ? "Charge Inflow" : v.current < -5 ? "Drive Discharge" : "Idle Standby";
+    document.getElementById("opValCurrent").textContent = `${curSign}${Math.abs(v.current).toFixed(1)} A`;
+    document.getElementById("opSubCurrent").textContent = `${curDir} • ${powerKw.toFixed(1)} kW`;
+
+    // 5. State of Charge (SOC)
+    document.getElementById("opValSoc").textContent = `${Math.round(v.soc)}%`;
+    document.getElementById("opSubSoc").textContent = `${estRange} km Est. Range`;
+
+    // 6. Charging Status
+    const isCharging = v.mode === "fast_charge" || v.mode === "ac_charge";
+    document.getElementById("opValCharging").textContent = isCharging ? "Charging" : "Not Charging";
+    const modeLabels = {
+      fast_charge: `DC Fast • ${powerKw.toFixed(1)} kW`,
+      ac_charge: `AC Level 2 • ${powerKw.toFixed(1)} kW`,
+      driving: "Discharging (Drive)",
+      regen: "Regen Braking",
+      standby: "Idle / Standby"
+    };
+    document.getElementById("opSubCharging").textContent = modeLabels[v.mode] || "Standby";
+
+    // 7. Battery Degradation
+    const degradationPct = Math.max(0, 100 - v.soh);
+    document.getElementById("opValDegradation").textContent = `${degradationPct.toFixed(1)}%`;
+    document.getElementById("opSubDegradation").textContent = `${v.cycles} cycles • ${degRate.toFixed(2)}%/100c`;
+
+    // 8. Battery Alerts
+    const activeAlerts = v.alerts.filter((a) => !a.acknowledged);
+    const critCount = activeAlerts.filter((a) => a.severity === "critical").length;
+    const warnCount = activeAlerts.filter((a) => a.severity === "warning").length;
+    document.getElementById("opValAlerts").textContent = `${activeAlerts.length} Active`;
+    document.getElementById("opSubAlerts").textContent = activeAlerts.length === 0
+      ? "All Systems Nominal"
+      : `${critCount} Critical • ${warnCount} Warning`;
+  }
+
+  function getOperationDetailSpec(opKey) {
+    const v = getActiveVehicle();
+    const usableKwh = (v.nominalCapacityKwh * v.soh) / 100;
+    const currentKwh = (usableKwh * v.soc) / 100;
+    const degradationPct = Math.max(0, 100 - v.soh);
+    const lostKwh = Math.max(0, v.nominalCapacityKwh - usableKwh);
+    const degRate = v.degradationRatePer100Cycles || Number((((100 - v.soh) / Math.max(1, v.cycles)) * 100).toFixed(2));
+    const powerKw = (v.voltage * Math.abs(v.current)) / 1000;
+    const estRange = Math.round((v.soc / 100) * v.maxRangeKm * (v.soh / 100));
+    const temps = cellModules.map((m) => m.temp);
+    const volts = cellModules.map((m) => m.voltage);
+    const minT = Math.min(...temps);
+    const maxT = Math.max(...temps);
+    const avgCellV = volts.reduce((a, b) => a + b, 0) / volts.length;
+    const deltaMv = Math.round((Math.max(...volts) - Math.min(...volts)) * 1000);
+    const isCharging = v.mode === "fast_charge" || v.mode === "ac_charge";
+    const activeAlerts = v.alerts.filter((a) => !a.acknowledged);
+
+    const specs = {
+      health: {
+        title: "Battery Health (SoH)",
+        color: "#10b981",
+        softBg: "rgba(16, 185, 129, 0.15)",
+        icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>`,
+        badgeText: v.soh >= 90 ? "Optimal Condition" : v.soh >= 82 ? "Good Condition" : "Service Recommended",
+        badgeClass: v.soh >= 90 ? "status-optimal" : v.soh >= 82 ? "status-warning" : "status-critical",
+        mainValue: `${v.soh.toFixed(1)}% SoH`,
+        summary: `Pack retains ${usableKwh.toFixed(1)} kWh out of ${v.nominalCapacityKwh.toFixed(1)} kWh factory capacity.`,
+        progress: { label: "State of Health Retention", pct: v.soh },
+        jumpTarget: "#overview",
+        metrics: [
+          { label: "Usable Capacity", val: `${usableKwh.toFixed(1)} / ${v.nominalCapacityKwh.toFixed(1)} kWh` },
+          { label: "Internal Resistance", val: `${v.internalResistanceMohm.toFixed(1)} mΩ` },
+          { label: "Completed Cycles", val: `${v.cycles.toLocaleString()} / ${v.maxCycles.toLocaleString()}` },
+          { label: "Est. Remaining Life", val: `${v.remainingLifeYears.toFixed(1)} Years` }
+        ]
+      },
+      temperature: {
+        title: "Battery Temperature Diagnostics",
+        color: "#f59e0b",
+        softBg: "rgba(245, 158, 11, 0.15)",
+        icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 14.76V3.5a2.5 2.5 0 00-5 0v11.26a4.5 4.5 0 105 0z"/></svg>`,
+        badgeText: v.temperature > 41 ? "Thermal Alert" : v.temperature > 36 ? "Warm Load" : "Optimal Thermal",
+        badgeClass: v.temperature > 41 ? "status-critical" : v.temperature > 36 ? "status-warning" : "status-optimal",
+        mainValue: `${v.temperature.toFixed(1)} °C`,
+        summary: `Active thermal loop (${v.coolingSystem}) maintaining safe lithium-ion operating window (20–38°C).`,
+        progress: { label: "Thermal Load Index (0–50°C Scale)", pct: Math.min(100, Math.round((v.temperature / 50) * 100)) },
+        jumpTarget: "#cells-section",
+        metrics: [
+          { label: "Coolant Loop Temp", val: `${v.coolantTemp.toFixed(1)} °C` },
+          { label: "Cell Min / Max", val: `${minT.toFixed(1)}°C / ${maxT.toFixed(1)}°C` },
+          { label: "Thermal Spread (ΔT)", val: `${(maxT - minT).toFixed(1)} °C` },
+          { label: "Cooling Strategy", val: v.coolingSystem }
+        ]
+      },
+      voltage: {
+        title: "Battery Pack Voltage",
+        color: "#00e5ff",
+        softBg: "rgba(0, 229, 255, 0.14)",
+        icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
+        badgeText: v.architecture.split("•")[0].trim(),
+        badgeClass: "status-info",
+        mainValue: `${v.voltage.toFixed(1)} V`,
+        summary: `High-voltage bus stabilized across ${v.architecture.split("•")[1].trim()} topology with passive cell balancing.`,
+        progress: null,
+        jumpTarget: "#analytics-section",
+        metrics: [
+          { label: "Average Cell Voltage", val: `${avgCellV.toFixed(3)} V` },
+          { label: "Cell Balance Delta", val: `${deltaMv} mV` },
+          { label: "HV Isolation Resistance", val: `${v.isolationMohm} MΩ` },
+          { label: "HV Contactor State", val: v.mode === "standby" ? "Pre-Charge Ready" : "Closed" }
+        ]
+      },
+      current: {
+        title: "Battery Current & Power Flow",
+        color: "#818cf8",
+        softBg: "rgba(129, 140, 248, 0.16)",
+        icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/><path d="M12 5l7 7-7 7"/></svg>`,
+        badgeText: v.current > 2 ? "Charging Inflow" : v.current < -5 ? "Motor Discharge" : "Standby Idle",
+        badgeClass: v.current > 2 ? "status-charging" : v.current < -5 ? "status-warning" : "status-info",
+        mainValue: `${v.current >= 0 ? "+" : "-"}${Math.abs(v.current).toFixed(1)} A`,
+        summary: `Instantaneous pack power transfer is ${powerKw.toFixed(1)} kW (${v.current >= 0 ? "into battery" : "to powertrain"}).`,
+        progress: null,
+        jumpTarget: "#analytics-section",
+        metrics: [
+          { label: "Live Power Transfer", val: `${powerKw.toFixed(1)} kW` },
+          { label: "Pack Voltage", val: `${v.voltage.toFixed(1)} V` },
+          { label: "Operating Mode", val: v.mode.replace("_", " ").toUpperCase() },
+          { label: "Charge Efficiency", val: `${v.chargeEfficiency.toFixed(1)}%` }
+        ]
+      },
+      soc: {
+        title: "State of Charge (SOC)",
+        color: "#22c55e",
+        softBg: "rgba(34, 197, 94, 0.15)",
+        icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="18" height="10" rx="2"/><path d="M22 11v2"/><rect x="5" y="10" width="9" height="4" rx="1" fill="currentColor" stroke="none"/></svg>`,
+        badgeText: v.soc <= 20 ? "Low Reserve" : v.soc >= v.chargeLimit ? "Target Reached" : "Healthy Reserve",
+        badgeClass: v.soc <= 20 ? "status-critical" : v.soc >= v.chargeLimit ? "status-optimal" : "status-charging",
+        mainValue: `${Math.round(v.soc)}% Remaining`,
+        summary: `Remaining usable energy is ${currentKwh.toFixed(1)} kWh, providing ~${estRange} km driving range.`,
+        progress: { label: `State of Charge (Target Limit: ${v.chargeLimit}%)`, pct: Math.round(v.soc) },
+        jumpTarget: "#charging-section",
+        metrics: [
+          { label: "Remaining Energy", val: `${currentKwh.toFixed(1)} kWh` },
+          { label: "Estimated Range", val: `${estRange} km` },
+          { label: "Configured Limit", val: `${v.chargeLimit}%` },
+          { label: "Regen Availability", val: v.soc > 92 ? "Limited (High SoC)" : "100% Available" }
+        ]
+      },
+      charging: {
+        title: "Charging Status & Session Control",
+        color: "#38bdf8",
+        softBg: "rgba(56, 189, 248, 0.15)",
+        icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v6"/><path d="M8 6h8"/><path d="M7 8h10v4a5 5 0 01-10 0V8z"/><path d="M12 17v5"/></svg>`,
+        badgeText: isCharging ? "Charging Active" : "Not Charging",
+        badgeClass: isCharging ? "status-charging" : "status-info",
+        mainValue: isCharging ? `Charging (${powerKw.toFixed(1)} kW)` : "Not Charging",
+        summary: isCharging
+          ? `Active ${v.mode === "fast_charge" ? "DC Fast Charge" : "AC Level 2"} via ${v.connector}.`
+          : `Vehicle currently in ${v.mode.replace("_", " ")} state (${v.connector}).`,
+        progress: isCharging ? { label: `Progress Toward ${v.chargeLimit}% Target`, pct: Math.round(v.soc) } : null,
+        jumpTarget: "#environment-section",
+        metrics: [
+          { label: "Connector Port", val: v.connector },
+          { label: "Charge Power Rate", val: `${powerKw.toFixed(1)} kW` },
+          { label: "Energy Added", val: `+${v.energyAddedKwh.toFixed(1)} kWh` },
+          { label: "Charging Efficiency", val: `${v.chargeEfficiency.toFixed(1)}%` }
+        ],
+        extraHtml: `
+          <div class="op-modal-quick-modes">
+            <span class="control-label">Quick Switch Charging / Drive State</span>
+            <div class="mode-buttons">
+              <button type="button" class="mode-btn ${v.mode === "fast_charge" ? "active" : ""}" data-modal-mode="fast_charge">DC Fast Charge</button>
+              <button type="button" class="mode-btn ${v.mode === "ac_charge" ? "active" : ""}" data-modal-mode="ac_charge">AC Level 2</button>
+              <button type="button" class="mode-btn ${v.mode === "driving" ? "active" : ""}" data-modal-mode="driving">Drive Discharge</button>
+              <button type="button" class="mode-btn ${v.mode === "standby" ? "active" : ""}" data-modal-mode="standby">Stop / Standby</button>
+            </div>
+          </div>
+        `
+      },
+      degradation: {
+        title: "Battery Degradation Analysis",
+        color: "#fb923c",
+        softBg: "rgba(251, 146, 60, 0.15)",
+        icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 9l4 4 4-2 5 6"/></svg>`,
+        badgeText: degradationPct <= 10 ? "Low Wear" : degradationPct <= 18 ? "Normal Aging" : "High Wear",
+        badgeClass: degradationPct <= 10 ? "status-optimal" : degradationPct <= 18 ? "status-warning" : "status-critical",
+        mainValue: `${degradationPct.toFixed(1)}% Degraded`,
+        summary: `Pack has lost ${lostKwh.toFixed(1)} kWh since factory delivery across ${v.cycles} full-equivalent cycles.`,
+        progress: { label: "Cumulative Capacity Loss (0–30% Warranty Threshold)", pct: Math.min(100, Math.round((degradationPct / 30) * 100)) },
+        jumpTarget: "#analytics-section",
+        metrics: [
+          { label: "Degradation Rate", val: `${degRate.toFixed(2)}% / 100 cycles` },
+          { label: "Capacity Lost", val: `${lostKwh.toFixed(1)} kWh` },
+          { label: "Current SoH", val: `${v.soh.toFixed(1)}%` },
+          { label: "OEM Warranty Floor", val: "70.0% (30% max loss)" }
+        ]
+      },
+      alerts: {
+        title: "Battery Warning Notifications",
+        color: "#ef4444",
+        softBg: "rgba(239, 68, 68, 0.15)",
+        icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`,
+        badgeText: activeAlerts.length > 0 ? `${activeAlerts.length} Unread` : "All Clear",
+        badgeClass: activeAlerts.some((a) => a.severity === "critical") ? "status-critical" : activeAlerts.length > 0 ? "status-warning" : "status-optimal",
+        mainValue: `${activeAlerts.length} Active Alert${activeAlerts.length === 1 ? "" : "s"}`,
+        summary: activeAlerts.length > 0
+          ? "Review active BMS warnings and acknowledge resolved notifications below."
+          : "All battery safety, thermal, and cell balance alerts are currently cleared.",
+        progress: null,
+        jumpTarget: "#alerts-section",
+        metrics: [
+          { label: "Critical Alerts", val: String(activeAlerts.filter((a) => a.severity === "critical").length) },
+          { label: "Warnings", val: String(activeAlerts.filter((a) => a.severity === "warning").length) },
+          { label: "System Notices", val: String(activeAlerts.filter((a) => a.severity === "info").length) },
+          { label: "Total Logged", val: String(v.alerts.length) }
+        ],
+        extraHtml: `
+          <ul class="alerts-list">
+            ${v.alerts.length === 0
+              ? `<li class="alert-item severity-info"><div class="alert-body"><div class="alert-title">No Alerts</div><p class="alert-msg">Pack operating normally.</p></div></li>`
+              : v.alerts
+                  .map(
+                    (a) => `
+                  <li class="alert-item severity-${a.severity} ${a.acknowledged ? "acknowledged" : ""}">
+                    <div class="alert-body">
+                      <div class="alert-head-row">
+                        <span class="alert-title">${a.title}</span>
+                        <span class="alert-time">${a.time}</span>
+                      </div>
+                      <p class="alert-msg">${a.message}</p>
+                    </div>
+                    <button type="button" class="alert-dismiss-btn" data-modal-ack-id="${a.id}">${a.acknowledged ? "Read" : "Ack"}</button>
+                  </li>`
+                  )
+                  .join("")}
+          </ul>
+        `
+      }
+    };
+
+    return specs[opKey] || specs.health;
+  }
+
+  function renderOperationModalContent(opKey) {
+    const v = getActiveVehicle();
+    const spec = getOperationDetailSpec(opKey);
+
+    document.getElementById("opModalVehicleTag").textContent = `${v.shortName} • ${v.packLabel}`;
+    const iconEl = document.getElementById("opModalIcon");
+    iconEl.innerHTML = spec.icon;
+    iconEl.style.color = spec.color;
+    iconEl.style.background = spec.softBg;
+
+    document.getElementById("opModalTitle").textContent = spec.title;
+    const badgeEl = document.getElementById("opModalBadge");
+    badgeEl.textContent = spec.badgeText;
+    badgeEl.className = `status-pill ${spec.badgeClass}`;
+
+    document.getElementById("opModalMainValue").textContent = spec.mainValue;
+    document.getElementById("opModalSummary").textContent = spec.summary;
+
+    const progWrap = document.getElementById("opModalProgressWrap");
+    if (spec.progress) {
+      progWrap.classList.remove("hidden");
+      document.getElementById("opModalProgressLabel").textContent = spec.progress.label;
+      document.getElementById("opModalProgressPct").textContent = `${spec.progress.pct.toFixed(1).replace(/\.0$/, "")}%`;
+      const fillEl = document.getElementById("opModalProgressFill");
+      fillEl.style.width = `${Math.max(2, Math.min(100, spec.progress.pct))}%`;
+      fillEl.style.background = spec.color;
+    } else {
+      progWrap.classList.add("hidden");
+    }
+
+    document.getElementById("opModalMetricsGrid").innerHTML = spec.metrics
+      .map(
+        (m) => `
+          <div class="op-detail-stat">
+            <span class="meta-k">${m.label}</span>
+            <span class="meta-v mono-num">${m.val}</span>
+          </div>
+        `
+      )
+      .join("");
+
+    document.getElementById("opModalExtraBody").innerHTML = spec.extraHtml || "";
+    document.getElementById("opModalJumpBtn").dataset.jumpTarget = spec.jumpTarget;
+  }
+
+  function openOperationModal(opKey) {
+    activeOperationModalKey = opKey;
+    renderOperationModalContent(opKey);
+    const modal = document.getElementById("operationDetailModal");
+    modal.classList.remove("hidden");
+    document.body.style.overflow = "hidden";
+  }
+
+  function closeOperationModal() {
+    activeOperationModalKey = null;
+    const modal = document.getElementById("operationDetailModal");
+    modal.classList.add("hidden");
+    document.body.style.overflow = "";
   }
 
   function renderCellMatrix(deltaMv) {
@@ -328,6 +649,16 @@
     document.getElementById("unreadAlertsCount").textContent = `${activeCount} Active`;
     document.getElementById("sidebarAlertBadge").textContent = String(activeCount);
     document.getElementById("sidebarAlertBadge").style.display = activeCount > 0 ? "inline-block" : "none";
+
+    const opValAlerts = document.getElementById("opValAlerts");
+    const opSubAlerts = document.getElementById("opSubAlerts");
+    if (opValAlerts && opSubAlerts) {
+      const unread = v.alerts.filter((a) => !a.acknowledged);
+      const crit = unread.filter((a) => a.severity === "critical").length;
+      const warn = unread.filter((a) => a.severity === "warning").length;
+      opValAlerts.textContent = `${unread.length} Active`;
+      opSubAlerts.textContent = unread.length === 0 ? "All Systems Nominal" : `${crit} Critical • ${warn} Warning`;
+    }
 
     const filtered = v.alerts.filter((a) => activeAlertFilter === "all" || a.severity === activeAlertFilter);
 
@@ -662,6 +993,50 @@
       if (marker) {
         leafletMap.flyTo(marker.getLatLng(), 14, { duration: 0.7 });
         marker.openPopup();
+      }
+    });
+
+    // 8 Separate Operation Hub Buttons
+    document.querySelectorAll(".op-card-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        openOperationModal(btn.dataset.operation);
+      });
+    });
+
+    // Operation Detail Modal Back / Close / Actions
+    document.getElementById("opModalBackBtn").addEventListener("click", closeOperationModal);
+    document.getElementById("opModalBackFooterBtn").addEventListener("click", closeOperationModal);
+    document.getElementById("opModalCloseBtn").addEventListener("click", closeOperationModal);
+    document.getElementById("operationDetailModal").addEventListener("click", (e) => {
+      if (e.target.id === "operationDetailModal") closeOperationModal();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && activeOperationModalKey) closeOperationModal();
+    });
+    document.getElementById("opModalJumpBtn").addEventListener("click", (e) => {
+      const targetSel = e.currentTarget.dataset.jumpTarget || "#overview";
+      closeOperationModal();
+      const targetEl = document.querySelector(targetSel);
+      if (targetEl) targetEl.scrollIntoView({ behavior: "smooth" });
+    });
+    document.getElementById("opModalExtraBody").addEventListener("click", (e) => {
+      const modeBtn = e.target.closest("[data-modal-mode]");
+      if (modeBtn) {
+        const v = getActiveVehicle();
+        applyModePreset(v, modeBtn.dataset.modalMode);
+        buildCellModules(v);
+        renderDashboard();
+        showToast(`Switched ${v.shortName} to ${modeBtn.textContent}`);
+        return;
+      }
+      const ackBtn = e.target.closest("[data-modal-ack-id]");
+      if (ackBtn) {
+        const v = getActiveVehicle();
+        const alertObj = v.alerts.find((a) => a.id === ackBtn.dataset.modalAckId);
+        if (alertObj) {
+          alertObj.acknowledged = !alertObj.acknowledged;
+          renderDashboard();
+        }
       }
     });
 

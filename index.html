@@ -142,6 +142,123 @@
 
       <!-- Main Content -->
       <main class="dashboard-content">
+        <!-- Section 0: Battery Operations Quick-Access Hub (8 Separate Clickable Operations) -->
+        <section id="operations-hub" class="operations-section" aria-label="Battery Operations">
+          <div class="section-bar">
+            <div>
+              <h2 class="section-title">Battery Operations Center</h2>
+              <p class="section-subtitle">Select any battery operation below to inspect real-time diagnostics and detailed status</p>
+            </div>
+            <span class="api-badge live">8 Live Modules</span>
+          </div>
+
+          <div class="operations-grid">
+            <!-- 1. Battery Health -->
+            <button type="button" class="op-card-btn op-health" data-operation="health">
+              <div class="op-card-top">
+                <span class="op-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+                </span>
+                <span class="op-arrow" aria-hidden="true">→</span>
+              </div>
+              <span class="op-title">Battery Health</span>
+              <span id="opValHealth" class="op-value mono-num">94.6%</span>
+              <span id="opSubHealth" class="op-status">Condition: Optimal</span>
+            </button>
+
+            <!-- 2. Battery Temperature -->
+            <button type="button" class="op-card-btn op-temperature" data-operation="temperature">
+              <div class="op-card-top">
+                <span class="op-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 14.76V3.5a2.5 2.5 0 00-5 0v11.26a4.5 4.5 0 105 0z"/></svg>
+                </span>
+                <span class="op-arrow" aria-hidden="true">→</span>
+              </div>
+              <span class="op-title">Battery Temperature</span>
+              <span id="opValTemp" class="op-value mono-num">31.4 °C</span>
+              <span id="opSubTemp" class="op-status">Normal Thermal</span>
+            </button>
+
+            <!-- 3. Battery Voltage -->
+            <button type="button" class="op-card-btn op-voltage" data-operation="voltage">
+              <div class="op-card-top">
+                <span class="op-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                </span>
+                <span class="op-arrow" aria-hidden="true">→</span>
+              </div>
+              <span class="op-title">Battery Voltage</span>
+              <span id="opValVoltage" class="op-value mono-num">396.8 V</span>
+              <span id="opSubVoltage" class="op-status">96S Pack Nominal</span>
+            </button>
+
+            <!-- 4. Battery Current -->
+            <button type="button" class="op-card-btn op-current" data-operation="current">
+              <div class="op-card-top">
+                <span class="op-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/><path d="M12 5l7 7-7 7"/></svg>
+                </span>
+                <span class="op-arrow" aria-hidden="true">→</span>
+              </div>
+              <span class="op-title">Battery Current</span>
+              <span id="opValCurrent" class="op-value mono-num">+148.0 A</span>
+              <span id="opSubCurrent" class="op-status">Charge Inflow Active</span>
+            </button>
+
+            <!-- 5. State of Charge (SOC) -->
+            <button type="button" class="op-card-btn op-soc" data-operation="soc">
+              <div class="op-card-top">
+                <span class="op-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="18" height="10" rx="2"/><path d="M22 11v2"/><rect x="5" y="10" width="9" height="4" rx="1" fill="currentColor" stroke="none"/></svg>
+                </span>
+                <span class="op-arrow" aria-hidden="true">→</span>
+              </div>
+              <span class="op-title">State of Charge (SOC)</span>
+              <span id="opValSoc" class="op-value mono-num">76%</span>
+              <span id="opSubSoc" class="op-status">384 km Est. Range</span>
+            </button>
+
+            <!-- 6. Charging Status -->
+            <button type="button" class="op-card-btn op-charging" data-operation="charging">
+              <div class="op-card-top">
+                <span class="op-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v6"/><path d="M8 6h8"/><path d="M7 8h10v4a5 5 0 01-10 0V8z"/><path d="M12 17v5"/></svg>
+                </span>
+                <span class="op-arrow" aria-hidden="true">→</span>
+              </div>
+              <span class="op-title">Charging Status</span>
+              <span id="opValCharging" class="op-value">Charging</span>
+              <span id="opSubCharging" class="op-status">DC Fast • 58.7 kW</span>
+            </button>
+
+            <!-- 7. Battery Degradation -->
+            <button type="button" class="op-card-btn op-degradation" data-operation="degradation">
+              <div class="op-card-top">
+                <span class="op-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 9l4 4 4-2 5 6"/></svg>
+                </span>
+                <span class="op-arrow" aria-hidden="true">→</span>
+              </div>
+              <span class="op-title">Battery Degradation</span>
+              <span id="opValDegradation" class="op-value mono-num">5.4%</span>
+              <span id="opSubDegradation" class="op-status">318 Charge Cycles</span>
+            </button>
+
+            <!-- 8. Battery Alerts -->
+            <button type="button" class="op-card-btn op-alerts" data-operation="alerts">
+              <div class="op-card-top">
+                <span class="op-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                </span>
+                <span class="op-arrow" aria-hidden="true">→</span>
+              </div>
+              <span class="op-title">Battery Alerts</span>
+              <span id="opValAlerts" class="op-value mono-num">2 Active</span>
+              <span id="opSubAlerts" class="op-status">1 Warning • 1 Info</span>
+            </button>
+          </div>
+        </section>
+
         <!-- Section 1: Overview KPI Cards -->
         <section id="overview" class="kpi-grid" aria-label="Key Battery Metrics">
           <!-- Card 1: Battery Health (SoH) -->
@@ -723,6 +840,60 @@
           </article>
         </section>
       </main>
+    </div>
+  </div>
+
+  <!-- Operation Detail Modal -->
+  <div id="operationDetailModal" class="op-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="opModalTitle">
+    <div class="op-modal-card">
+      <div class="op-modal-topbar">
+        <button id="opModalBackBtn" type="button" class="btn btn-outline op-back-btn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5"/><polyline points="12 19 5 12 12 5"/></svg>
+          <span>Back to Home</span>
+        </button>
+        <div class="op-modal-vehicle-tag mono-num" id="opModalVehicleTag">Apex EV-S Plaid</div>
+        <button id="opModalCloseBtn" type="button" class="icon-btn" aria-label="Close operation details">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <div class="op-modal-hero" id="opModalHero">
+        <div class="op-modal-icon" id="opModalIcon" aria-hidden="true"></div>
+        <div class="op-modal-heading">
+          <div class="op-modal-title-row">
+            <h2 id="opModalTitle" class="op-modal-title">Battery Operation</h2>
+            <span id="opModalBadge" class="status-pill status-optimal">Optimal</span>
+          </div>
+          <div id="opModalMainValue" class="op-modal-main-val mono-num">--</div>
+          <p id="opModalSummary" class="op-modal-summary">Live telemetry details</p>
+        </div>
+      </div>
+
+      <div id="opModalProgressWrap" class="op-modal-progress-wrap hidden">
+        <div class="op-modal-progress-head">
+          <span class="meta-k" id="opModalProgressLabel">Level</span>
+          <span class="mono-num meta-v" id="opModalProgressPct">0%</span>
+        </div>
+        <div class="op-modal-progress-track">
+          <div id="opModalProgressFill" class="op-modal-progress-fill" style="width: 0%;"></div>
+        </div>
+      </div>
+
+      <div id="opModalMetricsGrid" class="op-modal-metrics-grid">
+        <!-- Dynamic operation metrics populated by app.js -->
+      </div>
+
+      <div id="opModalExtraBody" class="op-modal-extra-body">
+        <!-- Optional alerts list or action controls -->
+      </div>
+
+      <div class="op-modal-footer">
+        <span class="api-badge live" id="opModalSourceTag">Live BMS + API Telemetry</span>
+        <div class="op-modal-footer-actions">
+          <button id="opModalJumpBtn" type="button" class="btn btn-outline btn-sm">View in Dashboard</button>
+          <button id="opModalBackFooterBtn" type="button" class="btn btn-primary btn-sm">← Back to Home</button>
+        </div>
+      </div>
     </div>
   </div>
 
