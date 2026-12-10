@@ -273,6 +273,110 @@ window.EVApi = (function () {
     }
   }
 
+  function getApiBaseUrl() {
+    var cfg = window.VOLTPULSE_CONFIG || {};
+    return (cfg.API_BASE_URL || "").replace(/\/+$/, "");
+  }
+
+  async function apiRequest(path, options = {}, timeoutMs = 12000) {
+    const baseUrl = getApiBaseUrl();
+    if (!baseUrl) {
+      const err = new Error("Backend API URL is not configured for production yet.");
+      err.code = "BACKEND_NOT_CONFIGURED";
+      err.status = 0;
+      throw err;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(`${baseUrl}${path}`, {
+        ...options,
+        headers: {
+          "Content-Type": "application/json",
+          ...(options.headers || {})
+        },
+        signal: controller.signal
+      });
+      const text = await response.text();
+      let payload = null;
+      if (text) {
+        try {
+          payload = JSON.parse(text);
+        } catch (_e) {
+          payload = { detail: text, code: `HTTP_${response.status}` };
+        }
+      }
+      if (!response.ok) {
+        const msg = (payload && payload.detail) || `Request failed (${response.status})`;
+        const err = new Error(msg);
+        err.status = response.status;
+        err.code = (payload && payload.code) || `HTTP_${response.status}`;
+        throw err;
+      }
+      return payload;
+    } catch (err) {
+      if (err.name === "AbortError") {
+        const timeoutErr = new Error("Request timed out while contacting the backend server.");
+        timeoutErr.code = "TIMEOUT";
+        timeoutErr.status = 504;
+        throw timeoutErr;
+      }
+      if (!err.code) {
+        err.code = "NETWORK_ERROR";
+        err.status = 0;
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function checkBackendHealth() {
+    return apiRequest("/health", { method: "GET" }, 6000);
+  }
+
+  function listBatteries({ limit = 50, offset = 0, search = "", charging_status = "" } = {}) {
+    const params = new URLSearchParams();
+    params.set("limit", String(limit));
+    params.set("offset", String(offset));
+    if (search && search.trim()) params.set("search", search.trim());
+    if (charging_status) params.set("charging_status", charging_status);
+    return apiRequest(`/batteries?${params.toString()}`, { method: "GET" });
+  }
+
+  function getBattery(id) {
+    return apiRequest(`/batteries/${encodeURIComponent(id)}`, { method: "GET" });
+  }
+
+  function createBattery(data) {
+    return apiRequest("/batteries", { method: "POST", body: JSON.stringify(data) });
+  }
+
+  function updateBattery(id, data) {
+    return apiRequest(`/batteries/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(data) });
+  }
+
+  function deleteBattery(id) {
+    return apiRequest(`/batteries/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+
+  function sendChatToSheru({ session_id, message, battery_id = null }) {
+    const body = { session_id, message };
+    if (battery_id !== null && battery_id !== "" && battery_id !== undefined) {
+      body.battery_id = Number(battery_id);
+    }
+    return apiRequest("/chat", { method: "POST", body: JSON.stringify(body) }, 25000);
+  }
+
+  function getSheruHistory(sessionId) {
+    return apiRequest(`/chat/history/${encodeURIComponent(sessionId)}`, { method: "GET" });
+  }
+
+  function clearSheruHistory(sessionId) {
+    return apiRequest(`/chat/history/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
+  }
+
   return {
     fetchBatteryHealth,
     fetchChargingHistory,
@@ -280,6 +384,16 @@ window.EVApi = (function () {
     fetchWeather,
     geocodeCity,
     fetchNearbyChargingStations,
-    buildDemoStations
+    buildDemoStations,
+    getApiBaseUrl,
+    checkBackendHealth,
+    listBatteries,
+    getBattery,
+    createBattery,
+    updateBattery,
+    deleteBattery,
+    sendChatToSheru,
+    getSheruHistory,
+    clearSheruHistory
   };
 })();

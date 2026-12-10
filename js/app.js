@@ -1346,12 +1346,369 @@
     showToast(`Loaded telemetry for ${v.name}`);
   }
 
+  // =========================================================================
+  // Battery Management CRUD Controller (FastAPI + SQLite)
+  // =========================================================================
+
+  let savedBatteries = [];
+  let pendingDeleteBatteryId = null;
+  let searchDebounceTimer = null;
+
+  function escapeText(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function statusBadgeClass(statusVal) {
+    if (statusVal === "charging") return "status-charging";
+    if (statusVal === "full") return "status-optimal";
+    if (statusVal === "discharging") return "status-warning";
+    return "status-info";
+  }
+
+  async function loadBatteriesFromApi(notify) {
+    const loadingEl = document.getElementById("batteriesLoading");
+    const offlineEl = document.getElementById("batteriesOfflineBanner");
+    const emptyEl = document.getElementById("batteriesEmptyState");
+    const tableWrap = document.getElementById("batteriesTableWrap");
+    const searchVal = (document.getElementById("batterySearchInput").value || "").trim();
+    const statusVal = document.getElementById("batteryStatusFilter").value || "";
+
+    loadingEl.classList.remove("hidden");
+    offlineEl.classList.add("hidden");
+    setApiBadge("backendStatusPill", "Connecting...", "loading");
+
+    try {
+      const res = await window.EVApi.listBatteries({
+        limit: 50,
+        offset: 0,
+        search: searchVal,
+        charging_status: statusVal
+      });
+      savedBatteries = res.items || [];
+      document.getElementById("batteriesCountLabel").textContent = `${res.total} record${res.total === 1 ? "" : "s"}`;
+      setApiBadge("backendStatusPill", "FastAPI Online", "live");
+      renderBatteriesTable(savedBatteries, emptyEl, tableWrap);
+      if (window.SheruWidget) {
+        window.SheruWidget.updateBatteries(savedBatteries);
+      }
+      if (notify) showToast(`Synced ${savedBatteries.length} battery record(s) from database`);
+    } catch (err) {
+      setApiBadge("backendStatusPill", "API Offline", "error");
+      document.getElementById("batteriesOfflineMsg").textContent =
+        err.code === "BACKEND_NOT_CONFIGURED"
+          ? "Backend API URL is not configured yet for production. Set PROD_API_URL in js/config.js after deploying FastAPI."
+          : `${err.message} Existing dashboard views remain usable.`;
+      offlineEl.classList.remove("hidden");
+      if (savedBatteries.length === 0) {
+        tableWrap.classList.add("hidden");
+        emptyEl.classList.add("hidden");
+      }
+    } finally {
+      loadingEl.classList.add("hidden");
+    }
+  }
+
+  function renderBatteriesTable(items, emptyEl, tableWrap) {
+    const tbody = document.getElementById("batteriesTableBody");
+    if (!items || items.length === 0) {
+      tbody.innerHTML = "";
+      tableWrap.classList.add("hidden");
+      emptyEl.classList.remove("hidden");
+      return;
+    }
+
+    emptyEl.classList.add("hidden");
+    tableWrap.classList.remove("hidden");
+
+    tbody.innerHTML = items
+      .map(
+        (b) => `
+          <tr>
+            <td>
+              <div class="bm-name-cell">
+                <span class="hist-station">${escapeText(b.name)}</span>
+                ${b.is_demo ? '<span class="api-badge demo">Demo</span>' : ""}
+              </div>
+            </td>
+            <td class="mono-num">${Number(b.health).toFixed(1)}%</td>
+            <td class="mono-num">${Number(b.temperature).toFixed(1)} °C</td>
+            <td class="mono-num">${Number(b.voltage).toFixed(1)} V</td>
+            <td class="mono-num">${Number(b.current).toFixed(1)} A</td>
+            <td class="mono-num">${Number(b.soc).toFixed(1)}%</td>
+            <td><span class="status-pill ${statusBadgeClass(b.charging_status)}">${escapeText(b.charging_status)}</span></td>
+            <td>
+              <div class="bm-row-actions">
+                <button type="button" class="btn btn-sm btn-outline" data-bm-view="${b.id}">View</button>
+                <button type="button" class="btn btn-sm btn-outline" data-bm-edit="${b.id}">Edit</button>
+                <button type="button" class="btn btn-sm btn-danger-outline" data-bm-delete="${b.id}">Delete</button>
+              </div>
+            </td>
+          </tr>
+        `
+      )
+      .join("");
+  }
+
+  function clearBatteryFormErrors() {
+    ["errBfName", "errBfHealth", "errBfTemp", "errBfVoltage", "errBfCurrent", "errBfSoc", "errBfStatus"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = "";
+    });
+    ["bfName", "bfHealth", "bfTemp", "bfVoltage", "bfCurrent", "bfSoc", "bfStatus"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.removeAttribute("aria-invalid");
+    });
+    const serverErr = document.getElementById("bfFormServerError");
+    serverErr.classList.add("hidden");
+    serverErr.textContent = "";
+  }
+
+  function setFieldError(inputId, errId, msg) {
+    const inp = document.getElementById(inputId);
+    const err = document.getElementById(errId);
+    if (inp) inp.setAttribute("aria-invalid", "true");
+    if (err) err.textContent = msg;
+  }
+
+  function validateBatteryForm() {
+    clearBatteryFormErrors();
+    let valid = true;
+
+    const name = (document.getElementById("bfName").value || "").trim();
+    const health = Number(document.getElementById("bfHealth").value);
+    const temperature = Number(document.getElementById("bfTemp").value);
+    const voltage = Number(document.getElementById("bfVoltage").value);
+    const current = Number(document.getElementById("bfCurrent").value);
+    const soc = Number(document.getElementById("bfSoc").value);
+    const charging_status = document.getElementById("bfStatus").value;
+    const is_demo = document.getElementById("bfIsDemo").checked;
+
+    if (name.length < 2 || name.length > 120) {
+      setFieldError("bfName", "errBfName", "Name must be 2–120 characters.");
+      valid = false;
+    }
+    if (document.getElementById("bfHealth").value === "" || Number.isNaN(health) || health < 0 || health > 100) {
+      setFieldError("bfHealth", "errBfHealth", "Health must be between 0 and 100.");
+      valid = false;
+    }
+    if (document.getElementById("bfTemp").value === "" || Number.isNaN(temperature) || temperature < -40 || temperature > 100) {
+      setFieldError("bfTemp", "errBfTemp", "Temperature must be between -40 and 100 °C.");
+      valid = false;
+    }
+    if (document.getElementById("bfVoltage").value === "" || Number.isNaN(voltage) || voltage <= 0 || voltage > 1500) {
+      setFieldError("bfVoltage", "errBfVoltage", "Voltage must be > 0 and <= 1500 V.");
+      valid = false;
+    }
+    if (document.getElementById("bfCurrent").value === "" || Number.isNaN(current) || current < -1500 || current > 1500) {
+      setFieldError("bfCurrent", "errBfCurrent", "Current must be between -1500 and 1500 A.");
+      valid = false;
+    }
+    if (document.getElementById("bfSoc").value === "" || Number.isNaN(soc) || soc < 0 || soc > 100) {
+      setFieldError("bfSoc", "errBfSoc", "SOC must be between 0 and 100%.");
+      valid = false;
+    }
+    if (!["charging", "discharging", "idle", "full"].includes(charging_status)) {
+      setFieldError("bfStatus", "errBfStatus", "Choose a valid charging status.");
+      valid = false;
+    }
+
+    return {
+      valid,
+      payload: { name, health, temperature, voltage, current, soc, charging_status, is_demo }
+    };
+  }
+
+  function openBatteryFormModal(battery = null) {
+    clearBatteryFormErrors();
+    document.getElementById("bfId").value = battery ? String(battery.id) : "";
+    document.getElementById("batteryFormTitle").textContent = battery ? `Edit ${battery.name}` : "Add Battery Record";
+    document.getElementById("bfName").value = battery ? battery.name : "";
+    document.getElementById("bfHealth").value = battery ? battery.health : "95.0";
+    document.getElementById("bfTemp").value = battery ? battery.temperature : "30.0";
+    document.getElementById("bfVoltage").value = battery ? battery.voltage : "396.0";
+    document.getElementById("bfCurrent").value = battery ? battery.current : "25.0";
+    document.getElementById("bfSoc").value = battery ? battery.soc : "75.0";
+    document.getElementById("bfStatus").value = battery ? battery.charging_status : "charging";
+    document.getElementById("bfIsDemo").checked = battery ? Boolean(battery.is_demo) : false;
+
+    document.getElementById("batteryFormModal").classList.remove("hidden");
+    document.body.style.overflow = "hidden";
+    document.getElementById("bfName").focus();
+  }
+
+  function closeBatteryFormModal() {
+    document.getElementById("batteryFormModal").classList.add("hidden");
+    document.body.style.overflow = "";
+  }
+
+  async function openBatteryViewModal(id) {
+    try {
+      const b = await window.EVApi.getBattery(id);
+      document.getElementById("bvTitle").textContent = b.name;
+      document.getElementById("batteryViewContent").innerHTML = `
+        <div class="op-detail-stat"><span class="meta-k">Battery Health (SoH)</span><span class="meta-v mono-num">${Number(b.health).toFixed(1)}%</span></div>
+        <div class="op-detail-stat"><span class="meta-k">Degradation</span><span class="meta-v mono-num">${(100 - Number(b.health)).toFixed(1)}%</span></div>
+        <div class="op-detail-stat"><span class="meta-k">Temperature</span><span class="meta-v mono-num">${Number(b.temperature).toFixed(1)} °C</span></div>
+        <div class="op-detail-stat"><span class="meta-k">Voltage / Current</span><span class="meta-v mono-num">${Number(b.voltage).toFixed(1)} V • ${Number(b.current).toFixed(1)} A</span></div>
+        <div class="op-detail-stat"><span class="meta-k">State of Charge</span><span class="meta-v mono-num">${Number(b.soc).toFixed(1)}%</span></div>
+        <div class="op-detail-stat"><span class="meta-k">Charging Status</span><span class="meta-v">${escapeText(b.charging_status)}</span></div>
+        <div class="op-detail-stat"><span class="meta-k">Data Type</span><span class="meta-v">${b.is_demo ? "Demo Record" : "User / Live Record"}</span></div>
+        <div class="op-detail-stat"><span class="meta-k">Updated At</span><span class="meta-v mono-num">${new Date(b.updated_at).toLocaleString()}</span></div>
+      `;
+      document.getElementById("bvAskSheruBtn").dataset.batteryId = String(b.id);
+      document.getElementById("batteryViewModal").classList.remove("hidden");
+      document.body.style.overflow = "hidden";
+    } catch (err) {
+      showToast(err.message || "Failed to load battery details");
+    }
+  }
+
+  function closeBatteryViewModal() {
+    document.getElementById("batteryViewModal").classList.add("hidden");
+    document.body.style.overflow = "";
+  }
+
+  function openDeleteConfirmModal(battery) {
+    pendingDeleteBatteryId = battery.id;
+    document.getElementById("dcMessage").textContent =
+      `Delete "${battery.name}" from the SQLite database? This action cannot be undone.`;
+    document.getElementById("deleteConfirmModal").classList.remove("hidden");
+    document.body.style.overflow = "hidden";
+  }
+
+  function closeDeleteConfirmModal() {
+    pendingDeleteBatteryId = null;
+    document.getElementById("deleteConfirmModal").classList.add("hidden");
+    document.body.style.overflow = "";
+  }
+
+  function bindBatteryManagementEvents() {
+    document.getElementById("openAddBatteryBtn").addEventListener("click", () => openBatteryFormModal(null));
+    document.getElementById("emptyAddBatteryBtn").addEventListener("click", () => openBatteryFormModal(null));
+    document.getElementById("refreshBatteriesBtn").addEventListener("click", () => loadBatteriesFromApi(true));
+    document.getElementById("retryBatteriesBtn").addEventListener("click", () => loadBatteriesFromApi(true));
+
+    document.getElementById("batterySearchInput").addEventListener("input", () => {
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = setTimeout(() => loadBatteriesFromApi(false), 250);
+    });
+    document.getElementById("batteryStatusFilter").addEventListener("change", () => loadBatteriesFromApi(false));
+
+    document.getElementById("batteriesTableBody").addEventListener("click", (e) => {
+      const viewBtn = e.target.closest("[data-bm-view]");
+      if (viewBtn) {
+        openBatteryViewModal(Number(viewBtn.dataset.bmView));
+        return;
+      }
+      const editBtn = e.target.closest("[data-bm-edit]");
+      if (editBtn) {
+        const target = savedBatteries.find((b) => String(b.id) === editBtn.dataset.bmEdit);
+        if (target) openBatteryFormModal(target);
+        return;
+      }
+      const delBtn = e.target.closest("[data-bm-delete]");
+      if (delBtn) {
+        const target = savedBatteries.find((b) => String(b.id) === delBtn.dataset.bmDelete);
+        if (target) openDeleteConfirmModal(target);
+      }
+    });
+
+    document.getElementById("closeBatteryFormBtn").addEventListener("click", closeBatteryFormModal);
+    document.getElementById("cancelBatteryFormBtn").addEventListener("click", closeBatteryFormModal);
+    document.getElementById("batteryFormModal").addEventListener("click", (e) => {
+      if (e.target.id === "batteryFormModal") closeBatteryFormModal();
+    });
+
+    document.getElementById("batteryForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const { valid, payload } = validateBatteryForm();
+      if (!valid) return;
+
+      const saveBtn = document.getElementById("saveBatteryBtn");
+      const serverErr = document.getElementById("bfFormServerError");
+      const existingId = document.getElementById("bfId").value;
+
+      saveBtn.disabled = true;
+      saveBtn.textContent = "Saving...";
+      serverErr.classList.add("hidden");
+
+      try {
+        if (existingId) {
+          await window.EVApi.updateBattery(Number(existingId), payload);
+          showToast(`Updated "${payload.name}"`);
+        } else {
+          await window.EVApi.createBattery(payload);
+          showToast(`Added "${payload.name}" to database`);
+        }
+        closeBatteryFormModal();
+        await loadBatteriesFromApi(false);
+      } catch (err) {
+        serverErr.textContent = err.message || "Failed to save battery record.";
+        serverErr.classList.remove("hidden");
+      } finally {
+        saveBtn.disabled = false;
+        saveBtn.textContent = "Save Battery";
+      }
+    });
+
+    document.getElementById("closeBatteryViewBtn").addEventListener("click", closeBatteryViewModal);
+    document.getElementById("bvCloseFooterBtn").addEventListener("click", closeBatteryViewModal);
+    document.getElementById("batteryViewModal").addEventListener("click", (e) => {
+      if (e.target.id === "batteryViewModal") closeBatteryViewModal();
+    });
+    document.getElementById("bvAskSheruBtn").addEventListener("click", (e) => {
+      const batId = e.currentTarget.dataset.batteryId;
+      closeBatteryViewModal();
+      if (window.SheruWidget) window.SheruWidget.openChat(batId);
+    });
+
+    document.getElementById("closeDeleteConfirmBtn").addEventListener("click", closeDeleteConfirmModal);
+    document.getElementById("cancelDeleteBtn").addEventListener("click", closeDeleteConfirmModal);
+    document.getElementById("deleteConfirmModal").addEventListener("click", (e) => {
+      if (e.target.id === "deleteConfirmModal") closeDeleteConfirmModal();
+    });
+    document.getElementById("confirmDeleteBtn").addEventListener("click", async () => {
+      if (!pendingDeleteBatteryId) return;
+      const btn = document.getElementById("confirmDeleteBtn");
+      btn.disabled = true;
+      btn.textContent = "Deleting...";
+      try {
+        await window.EVApi.deleteBattery(pendingDeleteBatteryId);
+        closeDeleteConfirmModal();
+        showToast("Battery deleted successfully");
+        await loadBatteriesFromApi(false);
+      } catch (err) {
+        showToast(err.message || "Failed to delete battery");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Delete Battery";
+      }
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        if (!document.getElementById("batteryFormModal").classList.contains("hidden")) closeBatteryFormModal();
+        if (!document.getElementById("batteryViewModal").classList.contains("hidden")) closeBatteryViewModal();
+        if (!document.getElementById("deleteConfirmModal").classList.contains("hidden")) closeDeleteConfirmModal();
+      }
+    });
+  }
+
   function init() {
     const v = getActiveVehicle();
     buildCellModules(v);
     renderDashboard();
     window.EVCharts.initOrUpdateAll(v, activeTimeframe, liveBuffers[v.id], socCurrentCache[v.id]);
     bindEvents();
+    bindBatteryManagementEvents();
+    if (window.SheruWidget) {
+      window.SheruWidget.init();
+    }
 
     // Kick off all API integrations in parallel via JavaScript Fetch
     syncBatteryHealthApi(v, false);
@@ -1359,6 +1716,7 @@
     syncAnalyticsApi(v.id);
     syncWeatherApi(false);
     syncChargingStationsApi(false);
+    loadBatteriesFromApi(false);
 
     simTimer = setInterval(stepLiveSimulation, 2500);
   }

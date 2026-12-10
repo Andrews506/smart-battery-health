@@ -20,9 +20,11 @@
 
   <!-- Styles & Scripts -->
   <link rel="stylesheet" href="css/styles.css" />
+  <script src="js/config.js" defer></script>
   <script src="js/data.js" defer></script>
   <script src="js/api.js" defer></script>
   <script src="js/charts.js" defer></script>
+  <script src="js/sheru.js" defer></script>
   <script src="js/app.js" defer></script>
 </head>
 <body>
@@ -59,6 +61,10 @@
         <a href="#overview" class="nav-item active" data-section="overview">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
           <span>Dashboard Overview</span>
+        </a>
+        <a href="#battery-management-section" class="nav-item" data-section="battery-management-section">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="18" height="10" rx="2"/><path d="M22 11v2"/><path d="M8 12h6M11 9v6"/></svg>
+          <span>Battery Management</span>
         </a>
         <a href="#charging-section" class="nav-item" data-section="charging-section">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
@@ -839,6 +845,75 @@
             </ul>
           </article>
         </section>
+
+        <!-- Section 5: Battery Management (FastAPI + SQLite CRUD) -->
+        <section id="battery-management-section" class="card battery-mgmt-section" aria-label="Battery Management">
+          <div class="card-header-flex bm-header">
+            <div>
+              <h2 class="section-title">Battery Management (SQLite Database)</h2>
+              <p class="section-subtitle">Create, inspect, edit, and delete persisted EV battery telemetry records</p>
+            </div>
+            <div class="bm-actions">
+              <span id="backendStatusPill" class="api-badge loading">Connecting API...</span>
+              <button id="refreshBatteriesBtn" type="button" class="btn btn-sm btn-outline">↻ Refresh</button>
+              <button id="openAddBatteryBtn" type="button" class="btn btn-sm btn-primary">+ Add Battery</button>
+            </div>
+          </div>
+
+          <div class="bm-toolbar">
+            <div class="bm-search-wrap">
+              <label for="batterySearchInput" class="sr-only">Search batteries by name</label>
+              <input id="batterySearchInput" type="search" class="text-input" placeholder="Search saved batteries by name..." />
+            </div>
+            <div class="bm-filter-wrap">
+              <label for="batteryStatusFilter" class="sr-only">Filter by charging status</label>
+              <select id="batteryStatusFilter" class="select-control">
+                <option value="">All Statuses</option>
+                <option value="charging">Charging</option>
+                <option value="discharging">Discharging</option>
+                <option value="idle">Idle</option>
+                <option value="full">Full</option>
+              </select>
+            </div>
+            <span id="batteriesCountLabel" class="mono-num meta-k">0 records</span>
+          </div>
+
+          <div id="batteriesLoading" class="api-loading hidden">
+            <span class="spinner" aria-hidden="true"></span>
+            <span>Loading battery records from backend...</span>
+          </div>
+
+          <div id="batteriesOfflineBanner" class="api-error hidden" role="alert">
+            <span id="batteriesOfflineMsg">Backend API is offline or unreachable. Existing dashboard views remain usable.</span>
+            <button id="retryBatteriesBtn" type="button" class="btn btn-sm btn-outline">Retry</button>
+          </div>
+
+          <div id="batteriesEmptyState" class="bm-empty hidden">
+            <p class="bm-empty-title">No battery records saved yet</p>
+            <p class="section-subtitle">Add your first EV battery pack to persist telemetry in SQLite and analyze it with SHERU.</p>
+            <button id="emptyAddBatteryBtn" type="button" class="btn btn-sm btn-primary">+ Add First Battery</button>
+          </div>
+
+          <div id="batteriesTableWrap" class="history-table-wrap bm-table-wrap">
+            <table class="history-table bm-table">
+              <thead>
+                <tr>
+                  <th>Battery Name</th>
+                  <th>Health (SoH)</th>
+                  <th>Temp</th>
+                  <th>Voltage</th>
+                  <th>Current</th>
+                  <th>SOC</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="batteriesTableBody">
+                <!-- Populated via FastAPI -->
+              </tbody>
+            </table>
+          </div>
+        </section>
       </main>
     </div>
   </div>
@@ -896,6 +971,179 @@
       </div>
     </div>
   </div>
+
+  <!-- Add / Edit Battery Modal -->
+  <div id="batteryFormModal" class="op-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="batteryFormTitle">
+    <div class="op-modal-card bm-modal-card">
+      <div class="op-modal-topbar">
+        <h2 id="batteryFormTitle" class="op-modal-title">Add Battery Record</h2>
+        <button id="closeBatteryFormBtn" type="button" class="icon-btn" aria-label="Close battery form">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <form id="batteryForm" novalidate>
+        <input type="hidden" id="bfId" value="" />
+        <div class="bm-form-grid">
+          <div class="bm-field bm-field-full">
+            <label for="bfName">Battery Pack Name *</label>
+            <input id="bfName" type="text" class="text-input" required minlength="2" maxlength="120" placeholder="e.g., Model 3 Highland LFP" />
+            <span id="errBfName" class="field-error" aria-live="polite"></span>
+          </div>
+
+          <div class="bm-field">
+            <label for="bfHealth">Health / SoH (0–100 %) *</label>
+            <input id="bfHealth" type="number" step="0.1" min="0" max="100" class="text-input" required placeholder="95.0" />
+            <span id="errBfHealth" class="field-error" aria-live="polite"></span>
+          </div>
+
+          <div class="bm-field">
+            <label for="bfTemp">Temperature (-40–100 °C) *</label>
+            <input id="bfTemp" type="number" step="0.1" min="-40" max="100" class="text-input" required placeholder="30.5" />
+            <span id="errBfTemp" class="field-error" aria-live="polite"></span>
+          </div>
+
+          <div class="bm-field">
+            <label for="bfVoltage">Voltage (&gt; 0 V) *</label>
+            <input id="bfVoltage" type="number" step="0.1" min="0.1" max="1500" class="text-input" required placeholder="396.8" />
+            <span id="errBfVoltage" class="field-error" aria-live="polite"></span>
+          </div>
+
+          <div class="bm-field">
+            <label for="bfCurrent">Current (A) *</label>
+            <input id="bfCurrent" type="number" step="0.1" min="-1500" max="1500" class="text-input" required placeholder="42.0" />
+            <span id="errBfCurrent" class="field-error" aria-live="polite"></span>
+          </div>
+
+          <div class="bm-field">
+            <label for="bfSoc">State of Charge (0–100 %) *</label>
+            <input id="bfSoc" type="number" step="0.1" min="0" max="100" class="text-input" required placeholder="78.0" />
+            <span id="errBfSoc" class="field-error" aria-live="polite"></span>
+          </div>
+
+          <div class="bm-field">
+            <label for="bfStatus">Charging Status *</label>
+            <select id="bfStatus" class="select-control" required>
+              <option value="charging">charging</option>
+              <option value="discharging">discharging</option>
+              <option value="idle">idle</option>
+              <option value="full">full</option>
+            </select>
+            <span id="errBfStatus" class="field-error" aria-live="polite"></span>
+          </div>
+
+          <div class="bm-field bm-field-full bm-checkbox-row">
+            <label class="checkbox-label">
+              <input id="bfIsDemo" type="checkbox" />
+              <span>Mark as Demo Data (`is_demo`)</span>
+            </label>
+          </div>
+        </div>
+
+        <div id="bfFormServerError" class="api-error hidden" role="alert"></div>
+
+        <div class="op-modal-footer">
+          <button id="cancelBatteryFormBtn" type="button" class="btn btn-outline">Cancel</button>
+          <button id="saveBatteryBtn" type="submit" class="btn btn-primary">Save Battery</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- View Battery Modal -->
+  <div id="batteryViewModal" class="op-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="bvTitle">
+    <div class="op-modal-card bm-modal-card">
+      <div class="op-modal-topbar">
+        <h2 id="bvTitle" class="op-modal-title">Battery Details</h2>
+        <button id="closeBatteryViewBtn" type="button" class="icon-btn" aria-label="Close battery details">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div id="batteryViewContent" class="op-modal-metrics-grid"></div>
+      <div class="op-modal-footer">
+        <button id="bvAskSheruBtn" type="button" class="btn btn-outline btn-sm">Ask SHERU About This Pack</button>
+        <button id="bvCloseFooterBtn" type="button" class="btn btn-primary btn-sm">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Delete Confirmation Dialog -->
+  <div id="deleteConfirmModal" class="op-modal-backdrop hidden" role="alertdialog" aria-modal="true" aria-labelledby="dcTitle">
+    <div class="op-modal-card bm-confirm-card">
+      <div class="op-modal-topbar">
+        <h2 id="dcTitle" class="op-modal-title">Confirm Battery Deletion</h2>
+        <button id="closeDeleteConfirmBtn" type="button" class="icon-btn" aria-label="Cancel deletion">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <p id="dcMessage" class="op-modal-summary">Are you sure you want to delete this battery record? This action cannot be undone.</p>
+      <div class="op-modal-footer">
+        <button id="cancelDeleteBtn" type="button" class="btn btn-outline">Cancel</button>
+        <button id="confirmDeleteBtn" type="button" class="btn btn-danger">Delete Battery</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SHERU Floating AI Assistant -->
+  <button id="sheruFab" class="sheru-fab" type="button" aria-label="Open SHERU EV Battery Assistant" aria-expanded="false" aria-controls="sheruChatWindow">
+    <span class="sheru-fab-icon" aria-hidden="true">
+      <svg viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <rect x="6" y="10" width="24" height="22" rx="5" fill="#07110D" stroke="#10B981" stroke-width="2"/>
+        <rect x="13" y="6" width="10" height="4" rx="1.5" fill="#10B981"/>
+        <path d="M18 14L12.5 22H17.5L16.5 28L23.5 19.5H18.5L18 14Z" fill="#34D399"/>
+        <path d="M27 11C31.5 11 34 14 34 17.5C30 17.5 27.5 15 27 11Z" fill="#6EE7B7"/>
+      </svg>
+    </span>
+    <span class="sheru-fab-label">SHERU AI</span>
+  </button>
+
+  <section id="sheruChatWindow" class="sheru-window hidden" role="dialog" aria-modal="false" aria-label="SHERU EV Battery Assistant">
+    <header class="sheru-header">
+      <div class="sheru-brand">
+        <span class="sheru-logo-mini" aria-hidden="true">
+          <svg viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="5" y="8" width="22" height="20" rx="4" fill="#07110D" stroke="#10B981" stroke-width="2"/>
+            <rect x="12" y="5" width="8" height="3" rx="1" fill="#10B981"/>
+            <path d="M16.5 12L12 19H16L15 25L21 17.5H17L16.5 12Z" fill="#34D399"/>
+            <path d="M25 9C28.5 9 31 11.5 31 14.5C27.5 14.5 25.5 12.5 25 9Z" fill="#A7F3D0"/>
+          </svg>
+        </span>
+        <div>
+          <h2 class="sheru-name">SHERU</h2>
+          <p class="sheru-sub">Smart Health &amp; EV Resource Utility</p>
+        </div>
+      </div>
+      <div class="sheru-header-actions">
+        <button id="sheruClearBtn" type="button" class="btn btn-sm btn-ghost" title="Clear conversation">Clear</button>
+        <button id="sheruCloseBtn" type="button" class="icon-btn" aria-label="Minimize SHERU chat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="sheru-context-bar">
+      <label for="sheruBatterySelect" class="sr-only">Select battery context</label>
+      <select id="sheruBatterySelect" class="select-control sheru-select">
+        <option value="">All Saved Batteries (0)</option>
+      </select>
+    </div>
+
+    <div id="sheruMessages" class="sheru-messages" aria-live="polite"></div>
+
+    <div id="sheruTyping" class="sheru-typing hidden" aria-label="SHERU is typing">
+      <span class="sheru-dot"></span><span class="sheru-dot"></span><span class="sheru-dot"></span>
+      <span>SHERU is analyzing battery data...</span>
+    </div>
+
+    <div id="sheruSuggestions" class="sheru-suggestions" aria-label="Suggested EV battery questions"></div>
+
+    <form id="sheruForm" class="sheru-input-bar">
+      <label for="sheruInput" class="sr-only">Ask SHERU about EV battery health</label>
+      <input id="sheruInput" type="text" class="text-input sheru-input" maxlength="1000" placeholder="Ask SHERU about your battery health..." autocomplete="off" />
+      <span id="sheruCharCount" class="sheru-char mono-num">0/1000</span>
+      <button id="sheruSendBtn" type="submit" class="btn btn-sm sheru-send-btn">Send</button>
+    </form>
+  </section>
 
   <!-- Toast Notification -->
   <div id="toastNotification" class="toast" role="status" aria-live="polite"></div>
