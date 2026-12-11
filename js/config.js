@@ -6,7 +6,7 @@
 (function () {
   var host = window.location.hostname;
   var isLocal = host === "localhost" || host === "127.0.0.1" || host === "";
-  var PROD_API_URL = ""; // Set to deployed FastAPI URL (e.g., https://voltpulse-api.onrender.com)
+  var PROD_API_URL = "https://voltpulse-ev-battery-api.onrender.com"; // Set to deployed FastAPI URL (e.g., https://voltpulse-api.onrender.com)
   var override = "";
   try {
     override = window.localStorage.getItem("voltpulse_api_base_url") || "";
