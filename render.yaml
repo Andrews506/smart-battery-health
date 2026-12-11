@@ -2,18 +2,22 @@ services:
   - type: web
     name: voltpulse-ev-battery-api
     runtime: python
+    plan: free
     rootDir: backend
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
-    # NOTE: Persistent disks require a paid Render plan (Starter+).
-    # On Render's free tier, container filesystems are ephemeral and reset on redeploy/sleep.
-    # Attach a persistent disk mounted at /var/data (paid plan) or use Railway/Fly volume / hosted DB.
+    # Free plan: files are not kept between restarts, so the SQLite database and RAG index
+    # are rebuilt (and demo rows re-seeded) on every start. For saved data, move to a paid plan,
+    # attach a disk at /var/data and set DB_PATH=/var/data/volt_pulse.db.
     envVars:
+      # fastembed==0.4.2 does not install on Python 3.13 (Render's default)
+      - key: PYTHON_VERSION
+        value: 3.12.8
       - key: APP_ENV
         value: production
       - key: DB_PATH
-        value: /var/data/volt_pulse.db
+        value: ./data/volt_pulse.db
       - key: AUTO_SEED_DEMO
         value: "true"
       - key: ALLOWED_ORIGINS
