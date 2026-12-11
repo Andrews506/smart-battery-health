@@ -17,7 +17,8 @@ from app.rag.collector import KnowledgeChunk, collect_website_documents
 @lru_cache(maxsize=2)
 def get_embedding_model(model_name: str) -> TextEmbedding:
     """Load and cache the FastEmbed ONNX embedding model."""
-    return TextEmbedding(model_name=model_name)
+    # threads=1 keeps ONNX Runtime's memory small enough for 512 MB hosts (e.g. Render free plan)
+    return TextEmbedding(model_name=model_name, threads=1)
 
 
 class WebsiteVectorStore:
@@ -36,7 +37,8 @@ class WebsiteVectorStore:
 
     def _embed_texts(self, texts: List[str]) -> np.ndarray:
         model = get_embedding_model(self.model_name)
-        vectors = list(model.embed(texts))
+        # Small batches: one large padded batch needs several hundred MB of RAM
+        vectors = list(model.embed(texts, batch_size=4))
         arr = np.asarray(vectors, dtype=np.float32)
         if arr.ndim == 1:
             arr = arr.reshape(1, -1)
